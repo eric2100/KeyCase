@@ -29,10 +29,16 @@ internal static class LibraryFile
     {
         get
         {
-            var folder = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.flag"))
-                ? AppContext.BaseDirectory
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KeyCase");
-            return Path.Combine(folder, "shortcuts.json");
+            var appFolder = Path.GetDirectoryName(Environment.ProcessPath)!;
+            if (File.Exists(Path.Combine(appFolder, "portable.flag")))
+                return Path.Combine(appFolder, "shortcuts.json");
+
+            if (string.Equals(Path.GetFileName(Environment.ProcessPath), "KeyCase.Portable.exe",
+                StringComparison.OrdinalIgnoreCase))
+                return Path.Combine(appFolder, "Data", "shortcuts.json");
+
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "KeyCase", "shortcuts.json");
         }
     }
 

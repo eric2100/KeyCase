@@ -4,12 +4,12 @@
 
 ## 開始使用
 
-1. 下載 Windows x64 版並解壓縮整個資料夾，執行 `KeyCase.exe`。
+1. 解壓縮後，一般版開啟 `KeyCase.exe`，可攜版開啟 `KeyCase.Portable.exe`。兩版都內附 .NET。
 2. 點空格，或把檔案、資料夾拖進格子。要修改已設定的捷徑，請在格上按右鍵。
 3. 按數字鍵 1–0 切換分頁，再按格上的鍵啟動。F1–F10 對應常用列。按 Ctrl + F 搜尋目前分頁和常用列。
 4. Ctrl + Alt + Space 可喚出鍵匣。若快速鍵有衝突，請在「設定」更換。
 
-可設定命令列參數、工作資料夾、啟動群組、視窗狀態與系統管理員權限。程式預設把設定存到 `%LOCALAPPDATA%\KeyCase\shortcuts.json`，每次儲存會保留上一份 `.bak`。要使用可攜模式，啟動前請在執行檔旁建立一個空白的 `portable.flag`。
+可設定命令列參數、工作資料夾、啟動群組、視窗狀態與系統管理員權限。一般版把設定存在 `%LOCALAPPDATA%\KeyCase\shortcuts.json`。可攜版第一次儲存後，會在執行檔旁建立 `Data\shortcuts.json`，搬家時請一起複製整個資料夾。每次儲存都會保留上一份 `.bak`。早期自行建立 `portable.flag` 的資料夾仍沿用原設定位置。
 
 ## 從 MaxLauncher 搬過來
 
@@ -23,8 +23,10 @@
 
 ```powershell
 dotnet build -c Release
-dotnet publish -c Release -r win-x64 --self-contained true -o artifacts/win-x64
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded -o artifacts/win-x64
 ```
+
+發佈可攜版時，將輸出的 `KeyCase.exe` 複製成 `KeyCase.Portable.exe`，與說明和授權檔一併壓縮。
 
 ## 來源與授權
 

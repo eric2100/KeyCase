@@ -24,11 +24,12 @@ public partial class App : Application
             Resources["Tint"] = SystemColors.WindowBrush;
         }
 
-        if (e.Args is ["--verify", var path])
+        if (e.Args.Length is 2 or 3 && e.Args[0] == "--verify")
         {
+            var path = e.Args[1];
             try
             {
-                Verification.Run(path);
+                Verification.Run(path, e.Args.Length == 3 ? e.Args[2] : null);
                 Shutdown(0);
             }
             catch (Exception error)

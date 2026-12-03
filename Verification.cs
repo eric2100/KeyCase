@@ -7,11 +7,22 @@ namespace KeyCase;
 
 internal static class Verification
 {
-    public static void Run(string screenshot)
+    public static void Run(string screenshot, string? expectedSettings)
     {
         var directory = Directory.CreateTempSubdirectory("KeyCase-smoke-");
         var legacy = Path.Combine(directory.FullName, "legacy.mld");
         var settings = Path.Combine(directory.FullName, "settings.json");
+        if (expectedSettings == "portable")
+        {
+            settings = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath)!, "Data", "shortcuts.json");
+            Check(LibraryFile.Location == settings, "可攜版資料夾");
+            Check(!File.Exists(settings), "請使用全新解壓縮的可攜版測試");
+        }
+        else if (expectedSettings == "standard")
+        {
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            Check(LibraryFile.Location == Path.Combine(profile, "KeyCase", "shortcuts.json"), "一般版資料夾");
+        }
         File.WriteAllText(legacy, """
             <TabControlData>
               <Tab><ID>1</ID><Text>工作</Text>
