@@ -46,7 +46,7 @@ public partial class App : Application
         {
             instance.Dispose();
             instance = null;
-            MessageBox.Show("鍵匣已開啟。請從工作列或用快速鍵切回原視窗。", "鍵匣");
+            MessageBox.Show("KeyCase 已開啟。請從工作列或用快速鍵切回原視窗。", "KeyCase");
             Shutdown();
             return;
         }

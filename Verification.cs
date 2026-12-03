@@ -59,6 +59,8 @@ internal static class Verification
 
         var window = new MainWindow(null, settings);
         window.Show();
+        Check(window.Title == "KeyCase", "Application title");
+        Check(window.HeaderText.Text == "KeyCase", "Application heading");
         window.UpdateLayout();
         var image = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         var capture = new DrawingVisual();

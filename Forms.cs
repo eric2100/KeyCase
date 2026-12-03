@@ -62,7 +62,7 @@ internal static class Forms
     public static Preferences? Settings(Window owner, Preferences previous)
     {
         var (dialog, panel) = Create(owner, "設定", 370);
-        var hotkey = Choice(panel, "喚出鍵匣的快速鍵", GlobalHotkey.Options,
+        var hotkey = Choice(panel, "喚出 KeyCase的快速鍵", GlobalHotkey.Options,
             Math.Max(0, Array.IndexOf(GlobalHotkey.Options, previous.Hotkey)));
         var top = new CheckBox { Content = "永遠置頂", IsChecked = previous.StayOnTop, Margin = new Thickness(0, 8, 0, 0) };
         var hide = new CheckBox { Content = "啟動捷徑後最小化", IsChecked = previous.HideAfterLaunch, Margin = new Thickness(0, 8, 0, 0) };

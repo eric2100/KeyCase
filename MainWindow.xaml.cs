@@ -33,7 +33,7 @@ public partial class MainWindow : Window
         catch (Exception error)
         {
             canSave = false;
-            Loaded += (_, _) => ShowError("無法讀取捷徑設定。請檢查設定檔或用備份還原後再開啟鍵匣。", error);
+            Loaded += (_, _) => ShowError("無法讀取捷徑設定。請檢查設定檔或用備份還原後再開啟 KeyCase。", error);
         }
         Topmost = library.Preferences.StayOnTop;
         Render();
@@ -44,7 +44,7 @@ public partial class MainWindow : Window
     {
         base.OnSourceInitialized(e);
         hotkey = new GlobalHotkey((HwndSource)PresentationSource.FromVisual(this), ShowLauncher);
-        if (!hotkey.Set(library.Preferences.Hotkey)) Status.Text = "喚出鍵匣的快速鍵已被占用，可到設定更換。";
+        if (!hotkey.Set(library.Preferences.Hotkey)) Status.Text = "喚出 KeyCase的快速鍵已被占用，可到設定更換。";
     }
 
     protected override void OnClosed(EventArgs e)
@@ -311,7 +311,7 @@ public partial class MainWindow : Window
             var next = LibraryFile.Import(importPath, library);
             var favorites = !ReferenceEquals(next.Favorites, library.Favorites);
             var target = favorites ? "常用列" : "分頁和捷徑";
-            if (Confirm($"匯入「{Path.GetFileName(importPath)}」會取代鍵匣目前的{target}。要繼續嗎？") && Commit(next))
+            if (Confirm($"匯入「{Path.GetFileName(importPath)}」會取代 KeyCase目前的{target}。要繼續嗎？") && Commit(next))
                 Status.Text = $"已匯入{target}。";
         }
         catch (Exception error)
@@ -324,7 +324,7 @@ public partial class MainWindow : Window
     {
         if (!canSave)
         {
-            Status.Text = "請先修正設定檔，再重新開啟鍵匣。";
+            Status.Text = "請先修正設定檔，再重新開啟 KeyCase。";
             return false;
         }
         try
@@ -395,9 +395,9 @@ public partial class MainWindow : Window
             ? candidate : value;
     }
 
-    private bool Confirm(string question) => MessageBox.Show(this, question, "鍵匣",
+    private bool Confirm(string question) => MessageBox.Show(this, question, "KeyCase",
         MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
 
     private void ShowError(string message, Exception error) =>
-        MessageBox.Show(this, message + "\n\n" + error.Message, "鍵匣", MessageBoxButton.OK, MessageBoxImage.Error);
+        MessageBox.Show(this, message + "\n\n" + error.Message, "KeyCase", MessageBoxButton.OK, MessageBoxImage.Error);
 }
