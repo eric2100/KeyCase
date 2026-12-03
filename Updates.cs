@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -9,7 +10,7 @@ namespace KeyCase;
 
 internal sealed record UpdateRelease(Version Version, Uri Download, byte[] Hash, long Size);
 
-internal static class Updates
+internal static partial class Updates
 {
     private const string Repository = "eric2100/KeyCase-Updates";
     private const long MaximumSize = 180_000_000;
@@ -88,7 +89,7 @@ internal static class Updates
         }
     }
 
-    public static void QueueInstall(string staged)
+    public static void QueueInstall(string staged, string? resume = null)
     {
         var target = Environment.ProcessPath ?? throw new InvalidOperationException("找不到目前的程式位置。");
         using var current = Process.GetCurrentProcess();
@@ -99,8 +100,34 @@ internal static class Updates
             current.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture)
         })
             start.ArgumentList.Add(argument);
+        if (resume is not null) start.ArgumentList.Add(resume);
         using var helper = Process.Start(start) ?? throw new InvalidOperationException("無法啟動更新程式。");
     }
+
+    public static void Reopen(string target, string state)
+    {
+        var start = new ProcessStartInfo(target) { UseShellExecute = false, CreateNoWindow = true };
+        start.ArgumentList.Add("--resume-after-update");
+        start.ArgumentList.Add(state);
+        using var application = Process.Start(start);
+    }
+
+    public static bool SystemIdleFor(TimeSpan duration)
+    {
+        var input = new LastInput { Size = 8 };
+        return GetLastInputInfo(ref input) && unchecked((uint)Environment.TickCount - input.Tick) >= duration.TotalMilliseconds;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInput
+    {
+        public uint Size;
+        public uint Tick;
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetLastInputInfo(ref LastInput info);
 
     public static void Install(string target, int processId, long startTicks)
     {

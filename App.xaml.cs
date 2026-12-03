@@ -43,12 +43,14 @@ public partial class App : Application
             return;
         }
 
-        if (e.Args is ["--install-update", var target, var pid, var ticks] &&
-            int.TryParse(pid, out var processId) && long.TryParse(ticks, out var startTicks))
+        if (e.Args.Length is 4 or 5 && e.Args[0] == "--install-update" &&
+            int.TryParse(e.Args[2], out var processId) && long.TryParse(e.Args[3], out var startTicks))
         {
+            var target = e.Args[1];
             try
             {
                 Updates.Install(target, processId, startTicks);
+                if (e.Args.Length == 5 && e.Args[4] is "normal" or "minimized") Updates.Reopen(target, e.Args[4]);
                 Shutdown(0);
             }
             catch (Exception error)
@@ -76,7 +78,14 @@ public partial class App : Application
             return;
         }
         Updates.Cleanup();
-        new MainWindow(e.Args.FirstOrDefault()).Show();
+        var resume = e.Args is ["--resume-after-update", "normal" or "minimized"];
+        var window = new MainWindow(resume ? null : e.Args.FirstOrDefault());
+        if (resume)
+        {
+            window.ShowActivated = false;
+            if (e.Args[1] == "minimized") window.WindowState = WindowState.Minimized;
+        }
+        window.Show();
     }
 
     protected override void OnExit(ExitEventArgs e)

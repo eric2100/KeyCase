@@ -6,6 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace KeyCase;
@@ -22,6 +23,11 @@ public partial class MainWindow : Window
     private bool checkingUpdate;
     private bool manuallyRequestedUpdate;
     private string? stagedUpdate;
+    private readonly ShortcutIcons icons = new();
+    private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(15) };
+    private DateTimeOffset idleSince = DateTimeOffset.UtcNow;
+    private DateTimeOffset nextCheck;
+    private bool resumeAfterUpdate;
 
     public MainWindow() : this(null) { }
 
@@ -44,20 +50,23 @@ public partial class MainWindow : Window
         Render();
         if (openPath is not null) Loaded += (_, _) => ImportPath(openPath);
         Loaded += (_, _) => ShowUpdateNotice();
-        if (library.Preferences.SilentUpdates)
-            Loaded += async (_, _) => await CheckUpdate(null);
+        Loaded += (_, _) => RefreshUpdateSchedule();
+        Deactivated += (_, _) => idleSince = DateTimeOffset.UtcNow;
+        StateChanged += (_, _) => idleSince = DateTimeOffset.UtcNow;
+        updateTimer.Tick += async (_, _) => await AutomaticUpdateTick();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
         hotkey = new GlobalHotkey((HwndSource)PresentationSource.FromVisual(this), ShowLauncher);
-        if (!hotkey.Set(library.Preferences.Hotkey)) Status.Text = "喚出 KeyCase的快速鍵已被占用，可到設定更換。";
+        if (!hotkey.Set(library.Preferences.Hotkey)) Status.Text = "喚出 KeyCase 的熱鍵無法註冊，可到設定更換。";
     }
 
     protected override void OnClosed(EventArgs e)
     {
         updateLifetime.Cancel();
+        updateTimer.Stop();
         hotkey?.Dispose();
         base.OnClosed(e);
     }
@@ -66,7 +75,11 @@ public partial class MainWindow : Window
     {
         base.OnClosing(e);
         if (e.Cancel || stagedUpdate is null) return;
-        try { Updates.QueueInstall(stagedUpdate); }
+        try
+        {
+            var resume = resumeAfterUpdate ? (WindowState == WindowState.Minimized ? "minimized" : "normal") : null;
+            Updates.QueueInstall(stagedUpdate, resume);
+        }
         catch (Exception error)
         {
             ShowError("無法啟動更新。可從「關於」再試一次。", error);
@@ -158,8 +171,17 @@ public partial class MainWindow : Window
         var contents = new DockPanel();
         var label = new TextBlock { Text = key, FontSize = 11, FontWeight = FontWeights.SemiBold };
         label.SetResourceReference(ForegroundProperty, "Muted");
-        DockPanel.SetDock(label, Dock.Top);
-        contents.Children.Add(label);
+        var keyRow = new DockPanel { LastChildFill = false };
+        keyRow.Children.Add(label);
+        if (showItem)
+        {
+            var image = new Image { Width = 16, Height = 16, Stretch = System.Windows.Media.Stretch.Uniform };
+            DockPanel.SetDock(image, Dock.Right);
+            keyRow.Children.Add(image);
+            _ = SetShortcutIcon(image, item!);
+        }
+        DockPanel.SetDock(keyRow, Dock.Top);
+        contents.Children.Add(keyRow);
         contents.Children.Add(new TextBlock
         {
             Text = showItem ? name : item is null ? "＋" : "",
@@ -201,6 +223,8 @@ public partial class MainWindow : Window
         };
         return candidate;
     }
+
+    private async Task SetShortcutIcon(Image image, Shortcut item) => image.Source = await icons.GetAsync(item);
 
     private bool Matches(Shortcut item)
     {
@@ -314,18 +338,67 @@ public partial class MainWindow : Window
 
     private void OpenSettings(object sender, RoutedEventArgs e)
     {
-        var wasAutomatic = library.Preferences.SilentUpdates;
+        var previous = library.Preferences;
+        hotkey?.Set(HotkeyChord.Disabled);
         var next = Forms.Settings(this, library.Preferences);
-        if (next is null || !Commit(library with { Preferences = next })) return;
+        if (next is null)
+        {
+            hotkey?.Set(previous.Hotkey);
+            return;
+        }
+        if (hotkey?.Set(next.Hotkey) == false)
+        {
+            hotkey.Set(previous.Hotkey);
+            MessageBox.Show(this, "Windows 保留了這個熱鍵，或已有其他程式使用。請選另一組。",
+                "KeyCase", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (!Commit(library with { Preferences = next }))
+        {
+            hotkey?.Set(previous.Hotkey);
+            return;
+        }
         Topmost = next.StayOnTop;
-        if (hotkey?.Set(next.Hotkey) == false) Status.Text = "這組快速鍵已被占用，請到設定更換。";
         if (!next.SilentUpdates && !manuallyRequestedUpdate && stagedUpdate is not null)
         {
             Updates.DeleteStaged(stagedUpdate);
             stagedUpdate = null;
         }
-        if (!wasAutomatic && next.SilentUpdates) _ = CheckUpdate(null);
+        if (previous.SilentUpdates != next.SilentUpdates) RefreshUpdateSchedule();
     }
+
+    private void RefreshUpdateSchedule()
+    {
+        if (!library.Preferences.SilentUpdates)
+        {
+            updateTimer.Stop();
+            return;
+        }
+        nextCheck = DateTimeOffset.UtcNow;
+        updateTimer.Start();
+        _ = AutomaticUpdateTick();
+    }
+
+    private async Task AutomaticUpdateTick()
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (stagedUpdate is not null)
+        {
+            if (!manuallyRequestedUpdate && CanInstallWhileIdle(now))
+            {
+                resumeAfterUpdate = true;
+                Close();
+            }
+            return;
+        }
+        if (now < nextCheck || checkingUpdate) return;
+        nextCheck = now.AddHours(4);
+        await CheckUpdate(null);
+    }
+
+    private bool CanInstallWhileIdle(DateTimeOffset now) =>
+        library.Preferences.SilentUpdates && !OwnedWindows.Cast<Window>().Any(window => window.IsVisible)
+        && ((!IsActive && now - idleSince >= TimeSpan.FromMinutes(1)) || Updates.SystemIdleFor(TimeSpan.FromMinutes(5)));
 
     private void OpenAbout(object sender, RoutedEventArgs e) => Product.About(this, CheckUpdate).ShowDialog();
 
@@ -338,7 +411,10 @@ public partial class MainWindow : Window
         }
         if (stagedUpdate is not null)
         {
-            if (dialog is not null) MessageBox.Show(dialog, "更新已下載，關閉 KeyCase 後會安裝。", "KeyCase");
+            if (dialog is not null)
+                MessageBox.Show(dialog, manuallyRequestedUpdate
+                    ? "更新已下載，關閉 KeyCase 後會安裝。"
+                    : "更新已下載，KeyCase 閒置時會自行安裝。", "KeyCase");
             return;
         }
 
@@ -365,7 +441,9 @@ public partial class MainWindow : Window
             }
             stagedUpdate = path;
             manuallyRequestedUpdate = dialog is not null;
-            Status.Text = $"已下載 {release.Version}，關閉 KeyCase 後更新。";
+            Status.Text = manuallyRequestedUpdate
+                ? $"已下載 {release.Version}，關閉 KeyCase 後更新。"
+                : $"已下載 {release.Version}，將在 KeyCase 閒置時更新。";
             if (dialog?.IsVisible == true) MessageBox.Show(dialog, Status.Text, "KeyCase");
         }
         catch (OperationCanceledException) when (updateLifetime.IsCancellationRequested) { }
@@ -375,6 +453,7 @@ public partial class MainWindow : Window
                 MessageBox.Show(dialog, $"無法完成線上更新。\n\n{error.Message}", "KeyCase",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             else if (IsVisible) Status.Text = "自動更新暫時無法使用，可從「關於」重試。";
+            if (dialog is null) nextCheck = DateTimeOffset.UtcNow.AddMinutes(30);
         }
         finally { checkingUpdate = false; }
     }

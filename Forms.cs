@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Microsoft.Win32;
 
 namespace KeyCase;
@@ -61,22 +62,55 @@ internal static class Forms
 
     public static Preferences? Settings(Window owner, Preferences previous)
     {
-        var (dialog, panel) = Create(owner, "設定", 370);
-        var hotkey = Choice(panel, "喚出 KeyCase的快速鍵", GlobalHotkey.Options,
-            Math.Max(0, Array.IndexOf(GlobalHotkey.Options, previous.Hotkey)));
+        var (dialog, panel) = Create(owner, "設定", 410);
+        var currentHotkey = previous.Hotkey;
+        var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var clear = new Button { Content = "停用", Margin = new Thickness(6, 0, 0, 0) };
+        var record = new Button { Content = "錄製熱鍵", Margin = new Thickness(6, 0, 0, 0) };
+        var hotkey = new TextBox { Text = currentHotkey, IsReadOnly = true, IsTabStop = false };
+        AutomationProperties.SetName(hotkey, "喚出 KeyCase 的熱鍵");
+        DockPanel.SetDock(clear, Dock.Right);
+        DockPanel.SetDock(record, Dock.Right);
+        row.Children.Add(clear);
+        row.Children.Add(record);
+        row.Children.Add(hotkey);
+        panel.Children.Add(row);
+        record.Click += (_, _) =>
+        {
+            hotkey.Focus();
+            hotkey.Text = "請按下要使用的熱鍵";
+        };
+        clear.Click += (_, _) => hotkey.Text = currentHotkey = HotkeyChord.Disabled;
+        hotkey.LostKeyboardFocus += (_, _) => hotkey.Text = currentHotkey;
+        hotkey.PreviewKeyDown += (_, e) =>
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            e.Handled = true;
+            if (e.IsRepeat || !HotkeyChord.IsMainKey(key)) return;
+            hotkey.Text = currentHotkey = new HotkeyChord(Keyboard.Modifiers, key).ToString();
+            record.Focus();
+        };
         var top = new CheckBox { Content = "永遠置頂", IsChecked = previous.StayOnTop, Margin = new Thickness(0, 8, 0, 0) };
         var hide = new CheckBox { Content = "啟動捷徑後最小化", IsChecked = previous.HideAfterLaunch, Margin = new Thickness(0, 8, 0, 0) };
         panel.Children.Add(top);
         panel.Children.Add(hide);
         var updates = new CheckBox
         {
-            Content = "關閉 KeyCase 時自動安裝更新", IsChecked = previous.SilentUpdates,
+            Content = "全自動靜默更新", IsChecked = previous.SilentUpdates,
             Margin = new Thickness(0, 8, 0, 0)
         };
         panel.Children.Add(updates);
+        var updateHelp = new TextBlock
+        {
+            Text = "背景檢查與下載。KeyCase 閒置時自行更新並重新開啟。",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(18, 3, 0, 0)
+        };
+        updateHelp.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        panel.Children.Add(updateHelp);
         Actions(dialog, panel, () => true);
         return dialog.ShowDialog() == true
-            ? new Preferences(top.IsChecked == true, hide.IsChecked == true, (string)hotkey.SelectedItem, updates.IsChecked == true)
+            ? new Preferences(top.IsChecked == true, hide.IsChecked == true, currentHotkey, updates.IsChecked == true)
             : null;
     }
 

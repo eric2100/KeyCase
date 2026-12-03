@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -70,6 +71,23 @@ internal static class Verification
         Check(window.Title == "KeyCase", "Application title");
         Check(window.HeaderText.Text == "KeyCase", "Application heading");
         Check(window.Icon is not null && window.VersionText.Text == $"v{Product.Version}", "Application icon and version");
+        Check(HotkeyChord.TryParse("Ctrl + Alt + Space", out var legacyHotkey) &&
+              legacyHotkey == new HotkeyChord(ModifierKeys.Control | ModifierKeys.Alt, Key.Space), "Legacy hotkey");
+        var custom = new HotkeyChord(ModifierKeys.Windows | ModifierKeys.Control | ModifierKeys.Shift, Key.F11);
+        Check(HotkeyChord.TryParse(custom.ToString(), out var parsed) && parsed == custom &&
+              !HotkeyChord.TryParse("Ctrl + LeftShift", out _), "Custom hotkey round-trip");
+
+        var icons = new ShortcutIcons();
+        Check(icons.GetAsync(new Shortcut("資料夾", directory.FullName)).GetAwaiter().GetResult() is not null, "Folder icon");
+        Check(icons.GetAsync(new Shortcut("程式", Environment.ProcessPath!)).GetAwaiter().GetResult() is not null, "Application icon");
+        var linkPath = Path.Combine(directory.FullName, "KeyCase.lnk");
+        var shellType = Type.GetTypeFromProgID("WScript.Shell")!;
+        dynamic shell = Activator.CreateInstance(shellType)!;
+        dynamic link = shell.CreateShortcut(linkPath);
+        link.TargetPath = Environment.ProcessPath!;
+        link.IconLocation = Environment.ProcessPath! + ",0";
+        link.Save();
+        Check(icons.GetAsync(new Shortcut("捷徑", linkPath)).GetAwaiter().GetResult() is not null, "Shortcut icon");
         using (var payload = System.Text.Json.JsonDocument.Parse("""
             {"schema":1,"version":"99.1.0","win-x64":{"url":"https://github.com/eric2100/KeyCase-Updates/releases/download/v99.1.0/KeyCase-99.1.0-win-x64.exe","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1024}}
             """))
