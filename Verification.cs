@@ -71,6 +71,25 @@ internal static partial class Verification
         Check(LibraryFile.LoadMenu(copy, differentPreferences).Pages[0].Name == "選單副本" &&
               File.ReadAllText(menu) == originalMenu && !originalMenu.Contains("\"Preferences\"", StringComparison.Ordinal),
               "Save As creates a separate menu without profile preferences");
+        var firstSlot = new SlotAddress(0, 16);
+        var favoriteSlot = new SlotAddress(null, 59);
+        var moved = MenuArrangement.MoveShortcut(imported, firstSlot, favoriteSlot)!;
+        Check(moved.Favorites[59] == imported.Pages[0].Shortcuts[16] &&
+              moved.Pages[0].Shortcuts[16] == imported.Favorites[59], "Dragging onto an occupied favorite swaps shortcuts");
+        var emptyTab = MenuArrangement.FindOpenSlot(moved, firstSlot, 1);
+        Check(emptyTab == new SlotAddress(1, 16), "Dropping on another tab prefers the same key");
+        var movedAcross = MenuArrangement.MoveShortcut(moved, firstSlot, emptyTab!.Value)!;
+        Check(!movedAcross.Pages[0].Shortcuts.ContainsKey(16) &&
+              movedAcross.Pages[1].Shortcuts[16] == imported.Favorites[59] &&
+              imported.Pages[0].Shortcuts[16].Name == "記事本", "Drag across tabs without changing the original layout");
+        var fullPage = moved.Pages.ToList();
+        fullPage[1] = fullPage[1] with { Shortcuts = LibraryFile.Slots.ToDictionary(key => key, _ => imported.Favorites[59]) };
+        Check(MenuArrangement.FindOpenSlot(moved with { Pages = fullPage }, firstSlot, 1) is null,
+            "Dropping on a full tab must not replace a shortcut");
+        var arranged = MenuArrangement.ReorderPage(movedAcross, 1, 4)!;
+        Check(arranged.Pages[4].Shortcuts[16] == imported.Favorites[59] &&
+              arranged.Pages[1].Name == "分頁 2" && MenuArrangement.ShiftedPageIndex(3, 1, 4) == 2,
+              "Dragging tabs reassigns number keys and keeps default tab names in sync");
         if (expectedSettings == "design")
             imported = imported with { MenuPath = menu, MenuDirty = true };
         LibraryFile.Save(settings, imported);
@@ -110,6 +129,9 @@ internal static partial class Verification
         var fileActions = window.MenuFilesButton.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>().ToArray();
         Check(fileActions.Select(item => item.Header).SequenceEqual(new[] { "載入選單", "儲存選單", "另存選單" }),
             "Toolbar groups all menu commands");
+        Check(((FrameworkElement)window.Tabs.Children[0]).AllowDrop &&
+              ((FrameworkElement)window.Slots.Children[0]).AllowDrop &&
+              ((FrameworkElement)window.Favorites.Children[0]).AllowDrop, "Drag targets are enabled in the window");
         Check(window.Icon is not null, "Application icon");
         static System.Windows.Controls.DockPanel TabLabel(UIElement item) =>
             (System.Windows.Controls.DockPanel)((System.Windows.Controls.Button)item).Content;

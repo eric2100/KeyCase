@@ -28,6 +28,10 @@ public partial class MainWindow : Window
     private DateTimeOffset nextCheck;
     private bool resumeAfterUpdate;
     private bool lastUpdateFailed;
+    private const string LayoutDragFormat = "KeyCase.MenuLayout";
+    private readonly DispatcherTimer tabHoverTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
+    private object? layoutDrag;
+    private int? hoverPage;
     private bool exitRequested;
     private TrayIcon? tray;
 
@@ -52,6 +56,12 @@ public partial class MainWindow : Window
         Render();
         if (openPath is not null) Loaded += (_, _) => LoadMenuPath(openPath);
         updateTimer.Tick += async (_, _) => await AutomaticUpdateTick();
+        tabHoverTimer.Tick += (_, _) =>
+        {
+            var target = hoverPage;
+            StopTabHover();
+            if (layoutDrag is SlotAddress && target is int index && index != selected) SelectPage(index, false);
+        };
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -74,6 +84,7 @@ public partial class MainWindow : Window
     {
         updateLifetime.Cancel();
         updateTimer.Stop();
+        tabHoverTimer.Stop();
         hotkey?.Dispose();
         tray?.Dispose();
         tray = null;
@@ -204,6 +215,7 @@ public partial class MainWindow : Window
             }
             AutomationProperties.SetName(button, showName ? $"分頁 {pageNumber}：{pageName}" : $"分頁 {pageNumber}，空白");
             button.Click += (_, _) => SelectPage(pageIndex, true);
+            WirePageDrag(button, pageIndex);
             Tabs.Children.Add(button);
         }
 
@@ -301,20 +313,136 @@ public partial class MainWindow : Window
             menu.Items.Add(remove);
         }
         candidate.ContextMenu = menu;
+        var address = new SlotAddress(favorite ? null : selected, slot);
+        if (showItem) EnableDrag(candidate, address);
         candidate.DragOver += (_, e) =>
         {
-            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Effects = InternalDrag(e) && layoutDrag is SlotAddress source && source != address
+                ? DragDropEffects.Move
+                : e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            MarkDropTarget(candidate, e.Effects != DragDropEffects.None);
             e.Handled = true;
         };
+        candidate.DragLeave += (_, _) => MarkDropTarget(candidate, false);
         candidate.Drop += (_, e) =>
         {
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } paths)
+            MarkDropTarget(candidate, false);
+            if (InternalDrag(e) && layoutDrag is SlotAddress source)
+                e.Effects = MoveShortcut(source, address) ? DragDropEffects.Move : DragDropEffects.None;
+            else if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } paths)
                 Edit(slot, favorite, paths[0]);
-            else
+            else if (e.Data.GetDataPresent(DataFormats.FileDrop))
                 Status.Text = "一次可拖入一個檔案或資料夾。";
             e.Handled = true;
         };
         return candidate;
+    }
+
+    private void EnableDrag(Button button, object payload)
+    {
+        Point? start = null;
+        button.PreviewMouseLeftButtonDown += (_, e) => start = e.GetPosition(this);
+        button.PreviewMouseLeftButtonUp += (_, _) => start = null;
+        button.LostMouseCapture += (_, _) => start = null;
+        button.PreviewMouseMove += (_, e) =>
+        {
+            if (start is not Point origin || e.LeftButton != MouseButtonState.Pressed || layoutDrag is not null) return;
+            var distance = e.GetPosition(this) - origin;
+            if (Math.Abs(distance.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(distance.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+
+            start = null;
+            e.Handled = true;
+            button.ReleaseMouseCapture();
+            layoutDrag = payload;
+            try
+            {
+                DragDrop.DoDragDrop(this, new DataObject(LayoutDragFormat, "KeyCase"), DragDropEffects.Move);
+            }
+            finally
+            {
+                layoutDrag = null;
+                StopTabHover();
+            }
+        };
+    }
+
+    private void WirePageDrag(Button button, int pageIndex)
+    {
+        button.AllowDrop = true;
+        if (library.Pages.Count > 1) EnableDrag(button, pageIndex);
+        button.DragOver += (_, e) =>
+        {
+            if (!InternalDrag(e)) return;
+            e.Effects = DragDropEffects.None;
+            if (layoutDrag is SlotAddress source && source.PageIndex != pageIndex)
+            {
+                if (pageIndex != selected && hoverPage != pageIndex)
+                {
+                    tabHoverTimer.Stop();
+                    hoverPage = pageIndex;
+                    tabHoverTimer.Start();
+                }
+                if (MenuArrangement.FindOpenSlot(library, source, pageIndex) is not null)
+                    e.Effects = DragDropEffects.Move;
+            }
+            else if (layoutDrag is int from && from != pageIndex)
+                e.Effects = DragDropEffects.Move;
+            MarkDropTarget(button, e.Effects == DragDropEffects.Move);
+            e.Handled = true;
+        };
+        button.DragLeave += (_, _) =>
+        {
+            if (hoverPage == pageIndex) StopTabHover();
+            MarkDropTarget(button, false);
+        };
+        button.Drop += (_, e) =>
+        {
+            if (!InternalDrag(e)) return;
+            StopTabHover();
+            MarkDropTarget(button, false);
+            e.Effects = DragDropEffects.None;
+            if (layoutDrag is SlotAddress source &&
+                MenuArrangement.FindOpenSlot(library, source, pageIndex) is SlotAddress destination)
+            {
+                if (MoveShortcut(source, destination, showPage: true)) e.Effects = DragDropEffects.Move;
+            }
+            else if (layoutDrag is int from && MenuArrangement.ReorderPage(library, from, pageIndex) is { } arranged)
+            {
+                var oldSelection = selected;
+                if (Commit(arranged))
+                {
+                    SelectPage(MenuArrangement.ShiftedPageIndex(oldSelection, from, pageIndex), false);
+                    Status.Text = "已調整分頁順序。";
+                    e.Effects = DragDropEffects.Move;
+                }
+            }
+            e.Handled = true;
+        };
+    }
+
+    private bool InternalDrag(DragEventArgs e) =>
+        layoutDrag is not null && e.Data.GetDataPresent(LayoutDragFormat, autoConvert: false);
+
+    private void StopTabHover()
+    {
+        tabHoverTimer.Stop();
+        hoverPage = null;
+    }
+
+    private static void MarkDropTarget(Button button, bool marked)
+    {
+        if (marked) button.SetResourceReference(BorderBrushProperty, "Accent");
+        else button.ClearValue(BorderBrushProperty);
+    }
+
+    private bool MoveShortcut(SlotAddress source, SlotAddress target, bool showPage = false)
+    {
+        var moved = MenuArrangement.MoveShortcut(library, source, target);
+        if (moved is null || !Commit(moved)) return false;
+        if (showPage && target.PageIndex is int pageIndex && pageIndex != selected) SelectPage(pageIndex, false);
+        Status.Text = "已移動捷徑。";
+        return true;
     }
 
     private async Task SetShortcutIcon(Image image, Shortcut item) => image.Source = await icons.GetAsync(item);
