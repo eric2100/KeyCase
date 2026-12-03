@@ -27,12 +27,14 @@
                               StrokeThickness="1.2" Margin="6,0,0,0" VerticalAlignment="Center"/>
                     </StackPanel>
                     <Button.ContextMenu>
-                        <ContextMenu Placement="Bottom" MinWidth="224" Padding="4"
+                        <ContextMenu Placement="Bottom" MinWidth="224" Padding="4" Opened="RefreshRestoreActions"
                                      Background="{DynamicResource Surface}" Foreground="{DynamicResource Ink}"
                                      BorderBrush="{DynamicResource Line}">
                             <MenuItem Header="載入選單" InputGestureText="Ctrl+O" Click="OpenMenuFile"/>
                             <MenuItem Header="儲存選單" InputGestureText="Ctrl+S" Click="SaveCurrentMenu"/>
                             <MenuItem Header="另存選單" InputGestureText="Ctrl+Shift+S" Click="SaveMenuCopy"/>
+                            <Separator/>
+                            <MenuItem x:Name="RestoreMenu" Header="還原刪除的分頁" IsEnabled="False"/>
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>

@@ -90,8 +90,23 @@ internal static partial class Verification
         Check(arranged.Pages[4].Shortcuts[16] == imported.Favorites[59] &&
               arranged.Pages[1].Name == "分頁 2" && MenuArrangement.ShiftedPageIndex(3, 1, 4) == 2,
               "Dragging tabs reassigns number keys and keeps default tab names in sync");
+        var deleted = Library.Empty();
+        for (var step = 0; step < 12; step++)
+        {
+            var before = deleted with { Pages = [deleted.Pages[0], new Page($"刪除 {step}", imported.Pages[0].Shortcuts)] };
+            deleted = MenuArrangement.DeletePage(before, 1, DateTimeOffset.UnixEpoch.AddMinutes(step))!;
+        }
+        var historyPath = Path.Combine(directory.FullName, "delete-history.json");
+        LibraryFile.Save(historyPath, deleted);
+        var recovered = LibraryFile.Load(historyPath);
+        Check(recovered.DeleteHistory is { Count: 10 } history && history[0].DeletedPage == "刪除 2",
+            "Keep the ten newest deletion backups after reopening");
+        var restored = MenuArrangement.RestoreDeletion(recovered, 8)!;
+        Check(restored.Pages[1].Name == "刪除 10" && restored.Pages[1].Shortcuts.Count > 0 &&
+              restored.DeleteHistory?.Count == 8 && restored.Preferences == recovered.Preferences,
+              "Rollback restores the full selection and leaves earlier backups available");
         if (expectedSettings == "design")
-            imported = imported with { MenuPath = menu, MenuDirty = true };
+            imported = imported with { MenuPath = menu, MenuDirty = true, DeleteHistory = recovered.DeleteHistory };
         LibraryFile.Save(settings, imported);
         LibraryFile.Save(settings, imported);
         Check(File.Exists(settings + ".bak") && LibraryFile.Load(settings).Favorites.Count == 2, "儲存、重讀與備份");
@@ -127,8 +142,12 @@ internal static partial class Verification
         Check(window.Title == $"KeyCase v{Product.Version}", "Application title shows the current version");
         Check(window.HeaderText.Text == "KeyCase", "Application heading");
         var fileActions = window.MenuFilesButton.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>().ToArray();
-        Check(fileActions.Select(item => item.Header).SequenceEqual(new[] { "載入選單", "儲存選單", "另存選單" }),
+        Check(fileActions.Select(item => item.Header).SequenceEqual(new[] { "載入選單", "儲存選單", "另存選單", "還原刪除的分頁" }),
             "Toolbar groups all menu commands");
+        var pageActions = ((FrameworkElement)window.Tabs.Children[1]).ContextMenu.Items
+            .OfType<System.Windows.Controls.MenuItem>();
+        Check(pageActions.Select(item => item.Header).SequenceEqual(new[] { "重新命名", "刪除分頁" }),
+            "Right-click actions exist on an unselected tab");
         Check(((FrameworkElement)window.Tabs.Children[0]).AllowDrop &&
               ((FrameworkElement)window.Slots.Children[0]).AllowDrop &&
               ((FrameworkElement)window.Favorites.Children[0]).AllowDrop, "Drag targets are enabled in the window");
@@ -191,6 +210,7 @@ internal static partial class Verification
             window.MenuFilesButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             var menuPopup = window.MenuFilesButton.ContextMenu;
             Check(menuPopup.IsOpen, "Open toolbar menu");
+            Check(window.RestoreMenu.IsEnabled && window.RestoreMenu.Items.Count == 10, "Show the ten available backups");
             CaptureElement(menuPopup, screenshot + ".menu.png");
             menuPopup.IsOpen = false;
             fileActions[1].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));

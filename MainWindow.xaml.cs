@@ -215,6 +215,7 @@ public partial class MainWindow : Window
             }
             AutomationProperties.SetName(button, showName ? $"分頁 {pageNumber}：{pageName}" : $"分頁 {pageNumber}，空白");
             button.Click += (_, _) => SelectPage(pageIndex, true);
+            button.ContextMenu = PageMenu(pageIndex, button);
             WirePageDrag(button, pageIndex);
             Tabs.Children.Add(button);
         }
@@ -559,27 +560,33 @@ public partial class MainWindow : Window
 
     private void TabOptions(object sender, RoutedEventArgs e)
     {
-        var choice = new ContextMenu { PlacementTarget = (Button)sender };
+        PageMenu(selected, (Button)sender).IsOpen = true;
+    }
+
+    private ContextMenu PageMenu(int index, Button button)
+    {
+        var choice = new ContextMenu { PlacementTarget = button };
         var rename = new MenuItem { Header = "重新命名" };
         rename.Click += (_, _) =>
         {
-            var name = Forms.AskName(this, "重新命名分頁", library.Pages[selected].Name);
+            var name = Forms.AskName(this, "重新命名分頁", library.Pages[index].Name);
             if (name is null) return;
             var pages = library.Pages.ToList();
-            pages[selected] = pages[selected] with { Name = name };
+            pages[index] = pages[index] with { Name = name };
             Commit(library with { Pages = pages });
         };
         var delete = new MenuItem { Header = "刪除分頁", IsEnabled = library.Pages.Count > 1 };
         delete.Click += (_, _) =>
         {
-            if (!Confirm($"要刪除「{library.Pages[selected].Name}」和裡面的捷徑嗎？")) return;
-            var pages = library.Pages.ToList();
-            pages.RemoveAt(selected);
-            Commit(library with { Pages = pages });
+            if (!Confirm($"要刪除「{library.Pages[index].Name}」和裡面的捷徑嗎？\n\nKeyCase 會先備份選單。"))
+                return;
+            var next = MenuArrangement.DeletePage(library, index, DateTimeOffset.UtcNow);
+            if (next is not null && Commit(next, selection: index < selected ? selected - 1 : selected))
+                Status.Text = "已刪除分頁。可從「選單」還原。";
         };
         choice.Items.Add(rename);
         choice.Items.Add(delete);
-        choice.IsOpen = true;
+        return choice;
     }
 
     private void OpenSettings(object sender, RoutedEventArgs e)
@@ -714,6 +721,34 @@ public partial class MainWindow : Window
         MenuFilesButton.ContextMenu.IsOpen = true;
     }
 
+    private void RefreshRestoreActions(object sender, RoutedEventArgs e)
+    {
+        RestoreMenu.Items.Clear();
+        var history = library.DeleteHistory;
+        RestoreMenu.IsEnabled = history is { Count: > 0 };
+        if (history is null) return;
+        for (var index = history.Count - 1; index >= 0; index--)
+        {
+            var entry = index;
+            var backup = history[index];
+            var menuName = backup.MenuPath is null ? "未命名選單" : Path.GetFileName(backup.MenuPath);
+            var item = new MenuItem
+            {
+                Header = backup.DeletedPage.Replace("_", "__"),
+                InputGestureText = backup.Created.ToLocalTime().ToString("MM/dd HH:mm"),
+                ToolTip = menuName
+            };
+            item.Click += (_, _) =>
+            {
+                if (!Confirm($"要還原「{menuName}」到刪除「{backup.DeletedPage}」之前嗎？\n\n目前的分頁與常用捷徑會換成備份內容。這筆及之後的備份會從清單移除。"))
+                    return;
+                var restored = MenuArrangement.RestoreDeletion(library, entry);
+                if (restored is not null && Commit(restored)) Status.Text = "已還原選單。";
+            };
+            RestoreMenu.Items.Add(item);
+        }
+    }
+
     private void OpenMenuFile(object sender, RoutedEventArgs e) => ChooseMenuFile();
 
     private void SaveCurrentMenu(object sender, RoutedEventArgs e) => SaveMenu(saveAs: false);
@@ -780,7 +815,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool Commit(Library next, bool useSavedMenu = false)
+    private bool Commit(Library next, bool useSavedMenu = false, int? selection = null)
     {
         if (!canSave)
         {
@@ -794,7 +829,7 @@ public partial class MainWindow : Window
                 next = next with { MenuDirty = true };
             LibraryFile.Save(path, next);
             library = next;
-            selected = Math.Min(selected, library.Pages.Count - 1);
+            selected = Math.Min(selection ?? selected, library.Pages.Count - 1);
             Render();
             return true;
         }

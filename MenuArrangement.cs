@@ -4,6 +4,33 @@ internal readonly record struct SlotAddress(int? PageIndex, int Key);
 
 internal static class MenuArrangement
 {
+    internal const int HistoryLimit = 10;
+
+    internal static Library? DeletePage(Library library, int index, DateTimeOffset created)
+    {
+        if (library.Pages.Count < 2 || index < 0 || index >= library.Pages.Count) return null;
+        var backup = new MenuBackup(created, library.Pages[index].Name, library.Pages, library.Favorites, library.MenuPath);
+        var history = (library.DeleteHistory ?? []).Append(backup).TakeLast(HistoryLimit).ToList();
+        return library with
+        {
+            Pages = library.Pages.Select((page, oldIndex) => (page, oldIndex))
+                .Where(entry => entry.oldIndex != index)
+                .Select((entry, newIndex) => RenameDefaultPage(entry.page, entry.oldIndex, newIndex)).ToList(),
+            DeleteHistory = history
+        };
+    }
+
+    internal static Library? RestoreDeletion(Library library, int index)
+    {
+        if (library.DeleteHistory is not { } history || index < 0 || index >= history.Count) return null;
+        var backup = history[index];
+        return library with
+        {
+            Pages = backup.Pages, Favorites = backup.Favorites, MenuPath = backup.MenuPath,
+            MenuDirty = true, DeleteHistory = history.Take(index).ToList()
+        };
+    }
+
     internal static Library? MoveShortcut(Library library, SlotAddress from, SlotAddress to)
     {
         if (from == to) return null;

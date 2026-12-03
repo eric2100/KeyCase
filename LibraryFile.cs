@@ -15,8 +15,11 @@ internal sealed record Page(string Name, Dictionary<int, Shortcut> Shortcuts);
 internal sealed record Preferences(bool StayOnTop = false, bool HideAfterLaunch = false, string Hotkey = HotkeyChord.Default,
     bool SilentUpdates = false, bool MinimizeOnClose = true, bool ShowFavorites = true);
 
+internal sealed record MenuBackup(DateTimeOffset Created, string DeletedPage, List<Page> Pages,
+    Dictionary<int, Shortcut> Favorites, string? MenuPath);
+
 internal sealed record Library(List<Page> Pages, Dictionary<int, Shortcut> Favorites, Preferences Preferences,
-    string? MenuPath = null, bool MenuDirty = false)
+    string? MenuPath = null, bool MenuDirty = false, List<MenuBackup>? DeleteHistory = null)
 {
     public static Library Empty() => new([new Page("常用", [])], [], new Preferences());
 }
@@ -50,7 +53,9 @@ internal static class LibraryFile
         if (!File.Exists(path)) return Library.Empty();
         using var input = File.OpenRead(path);
         var library = JsonSerializer.Deserialize<Library>(input, Json);
-        if (library?.Preferences is null || !ValidMenu(library.Pages, library.Favorites))
+        if (library?.Preferences is null || !ValidMenu(library.Pages, library.Favorites) ||
+            library.DeleteHistory is { } history && (history.Count > MenuArrangement.HistoryLimit ||
+                history.Any(backup => backup is null || backup.DeletedPage is null || !ValidMenu(backup.Pages, backup.Favorites))))
             throw new InvalidDataException("捷徑設定的格式有誤。");
 
         return library;
