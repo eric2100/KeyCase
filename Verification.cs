@@ -204,6 +204,8 @@ internal static partial class Verification
             window.Width = window.MinWidth;
             window.Height = window.MinHeight;
             Capture(window, screenshot + ".compact.png");
+            CheckCenteredPicture(window.Slots.Children[0], 37);
+            CheckCenteredPicture(window.Favorites.Children[0], 27);
             var withoutMinimize = Path.Combine(directory.FullName, "close.json");
             LibraryFile.Save(withoutMinimize, imported with
             {
@@ -253,6 +255,16 @@ internal static partial class Verification
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(image));
         using (var output = File.Create(screenshot)) encoder.Save(output);
+    }
+
+    private static void CheckCenteredPicture(UIElement slot, double minimumWidth)
+    {
+        var cell = (System.Windows.Controls.Grid)((System.Windows.Controls.Button)slot).Content;
+        var picture = cell.Children.OfType<System.Windows.Controls.Viewbox>().Single();
+        var top = picture.TranslatePoint(new Point(0, 0), cell);
+        Check(picture.ActualWidth >= minimumWidth &&
+              Math.Abs(top.X + picture.ActualWidth / 2 - cell.ActualWidth / 2) <= 1,
+              $"Shortcut picture is large and centered: width={picture.ActualWidth}, x={top.X}, cell={cell.ActualWidth}, minimum={minimumWidth}");
     }
 
     private static void Check(bool valid, string scenario)

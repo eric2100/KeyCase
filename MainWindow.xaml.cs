@@ -256,35 +256,46 @@ public partial class MainWindow : Window
             ToolTip = item is null ? "新增捷徑" : string.Join("\n", new[] { item.Name, item.Description, item.Target }.Where(value => value.Length > 0))
         };
         AutomationProperties.SetName(candidate, $"{key} {name}");
-        var contents = new DockPanel();
+        var contents = new Grid();
+        contents.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        contents.RowDefinitions.Add(new RowDefinition());
+        contents.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var label = new TextBlock { Text = key, FontSize = 11, FontWeight = FontWeights.SemiBold };
         label.SetResourceReference(ForegroundProperty, "Muted");
-        var keyRow = new DockPanel { LastChildFill = false };
         var keycap = new Border
         {
             Child = label, Padding = new Thickness(favorite ? 4 : 2, 0, favorite ? 4 : 2, 0), CornerRadius = new CornerRadius(3),
-            VerticalAlignment = VerticalAlignment.Top
+            HorizontalAlignment = HorizontalAlignment.Left
         };
         keycap.SetResourceReference(Border.BackgroundProperty, "KeyFill");
-        keyRow.Children.Add(keycap);
+        contents.Children.Add(keycap);
         if (showItem)
         {
-            var size = favorite ? 24 : 36;
+            var size = favorite ? 28 : 44;
             var image = new Image { Width = size, Height = size, Stretch = System.Windows.Media.Stretch.Uniform };
-            DockPanel.SetDock(image, Dock.Right);
-            keyRow.Children.Add(image);
+            System.Windows.Media.RenderOptions.SetBitmapScalingMode(image, System.Windows.Media.BitmapScalingMode.HighQuality);
+            var picture = new Viewbox
+            {
+                Child = image,
+                StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetRow(picture, 1);
+            contents.Children.Add(picture);
             _ = SetShortcutIcon(image, item!);
         }
-        DockPanel.SetDock(keyRow, Dock.Top);
-        contents.Children.Add(keyRow);
-        contents.Children.Add(new TextBlock
+        var caption = new TextBlock
         {
             Text = showItem ? name : item is null ? "＋" : "",
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = item is null ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+            TextAlignment = TextAlignment.Center,
+            Margin = showItem ? new Thickness(0, 1, 0, 0) : new Thickness(),
             FontWeight = showItem ? FontWeights.SemiBold : FontWeights.Normal
-        });
+        };
+        Grid.SetRow(caption, showItem ? 2 : 1);
+        contents.Children.Add(caption);
         candidate.Content = contents;
         candidate.IsEnabled = item is null || showItem;
         if (!showItem) candidate.SetResourceReference(BackgroundProperty, "Canvas");
