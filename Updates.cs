@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -10,7 +9,7 @@ namespace KeyCase;
 
 internal sealed record UpdateRelease(Version Version, Uri Download, byte[] Hash, long Size);
 
-internal static partial class Updates
+internal static class Updates
 {
     private const string Repository = "eric2100/KeyCase-Updates";
     private const long MaximumSize = 180_000_000;
@@ -106,28 +105,14 @@ internal static partial class Updates
 
     public static void Reopen(string target, string state)
     {
+        if (Path.GetFileName(target) is not ("KeyCase.exe" or "KeyCase.Portable.exe"))
+            throw new InvalidDataException("無法確認要啟動的程式。");
+        FileVersion(target);
         var start = new ProcessStartInfo(target) { UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("--resume-after-update");
         start.ArgumentList.Add(state);
         using var application = Process.Start(start);
     }
-
-    public static bool SystemIdleFor(TimeSpan duration)
-    {
-        var input = new LastInput { Size = 8 };
-        return GetLastInputInfo(ref input) && unchecked((uint)Environment.TickCount - input.Tick) >= duration.TotalMilliseconds;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LastInput
-    {
-        public uint Size;
-        public uint Tick;
-    }
-
-    [LibraryImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetLastInputInfo(ref LastInput info);
 
     public static void Install(string target, int processId, long startTicks)
     {

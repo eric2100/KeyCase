@@ -31,8 +31,8 @@ internal sealed partial class ShortcutIcons
             {
                 var image = DecodeImage(custom);
                 if (image is not null) return image;
-                ExtractIconEx(custom, shortcut.IconIndex, 0, out var small, 1);
-                if (small != 0) return FromHandle(small);
+                ExtractIconEx(custom, shortcut.IconIndex, out var large, 0, 1);
+                if (large != 0) return FromHandle(large);
             }
 
             var path = LocalPath(shortcut.Target, shortcut.RelativeTo);
@@ -100,7 +100,7 @@ internal sealed partial class ShortcutIcons
 
     private static ImageSource? ShellIcon(string path, uint attributes, uint flags)
     {
-        SHGetFileInfo(path, attributes, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), flags | 0x101);
+        SHGetFileInfo(path, attributes, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), flags | 0x100);
         return info.Icon == 0 ? null : FromHandle(info.Icon);
     }
 
@@ -129,7 +129,7 @@ internal sealed partial class ShortcutIcons
     private static extern nint SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
 
     [LibraryImport("shell32.dll", EntryPoint = "ExtractIconExW", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial uint ExtractIconEx(string path, int index, nint large, out nint small, uint count);
+    private static partial uint ExtractIconEx(string path, int index, out nint large, nint small, uint count);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

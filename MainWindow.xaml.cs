@@ -25,9 +25,9 @@ public partial class MainWindow : Window
     private string? stagedUpdate;
     private readonly ShortcutIcons icons = new();
     private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(15) };
-    private DateTimeOffset idleSince = DateTimeOffset.UtcNow;
     private DateTimeOffset nextCheck;
     private bool resumeAfterUpdate;
+    private bool lastUpdateFailed;
     private bool exitRequested;
     private TrayIcon? tray;
 
@@ -38,7 +38,7 @@ public partial class MainWindow : Window
         path = libraryPath ?? LibraryFile.Location;
         library = Library.Empty();
         InitializeComponent();
-        VersionText.Text = $"v{Product.Version}";
+        Title = $"{Product.Name} v{Product.Version}";
         try
         {
             library = LibraryFile.Load(path);
@@ -53,8 +53,6 @@ public partial class MainWindow : Window
         if (openPath is not null) Loaded += (_, _) => ImportPath(openPath);
         Loaded += (_, _) => ShowUpdateNotice();
         Loaded += (_, _) => RefreshUpdateSchedule();
-        Deactivated += (_, _) => idleSince = DateTimeOffset.UtcNow;
-        StateChanged += (_, _) => idleSince = DateTimeOffset.UtcNow;
         updateTimer.Tick += async (_, _) => await AutomaticUpdateTick();
     }
 
@@ -81,7 +79,7 @@ public partial class MainWindow : Window
     {
         base.OnClosing(e);
         if (e.Cancel) return;
-        if (!exitRequested)
+        if (!exitRequested && library.Preferences.MinimizeOnClose)
         {
             e.Cancel = true;
             HideLauncher();
@@ -97,7 +95,16 @@ public partial class MainWindow : Window
         }
         catch (Exception error)
         {
-            ShowError("無法啟動更新。可從「關於」再試一次。", error);
+            if (resumeAfterUpdate)
+            {
+                e.Cancel = true;
+                exitRequested = false;
+                resumeAfterUpdate = false;
+                nextCheck = DateTimeOffset.UtcNow.AddMinutes(30);
+                Status.Text = "無法啟動自動更新。可從「關於」再試一次。";
+            }
+            else if (IsVisible)
+                ShowError("無法啟動更新。可從「關於」再試一次。", error);
             Updates.DeleteStaged(stagedUpdate);
         }
         stagedUpdate = null;
@@ -130,7 +137,6 @@ public partial class MainWindow : Window
     {
         if (OwnedWindows.Cast<Window>().Any(window => window.IsVisible)) return;
         Hide();
-        idleSince = DateTimeOffset.UtcNow;
     }
 
     private void ShowLauncher()
@@ -144,14 +150,18 @@ public partial class MainWindow : Window
     private void Render()
     {
         if (Tabs is null || Slots is null || Favorites is null) return;
+        HotkeyText.Text = library.Preferences.Hotkey == HotkeyChord.Disabled
+            ? "" : HotkeyChord.Display(library.Preferences.Hotkey);
         Tabs.Children.Clear();
         for (var index = 0; index < library.Pages.Count; index++)
         {
             var pageIndex = index;
+            var pageNumber = (index + 1) % 10;
+            var pageName = library.Pages[index].Name;
             var tabLabel = new DockPanel();
             var key = new TextBlock
             {
-                Text = ((index + 1) % 10).ToString(),
+                Text = pageNumber.ToString(),
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 4, 0)
             };
@@ -159,7 +169,7 @@ public partial class MainWindow : Window
             tabLabel.Children.Add(key);
             tabLabel.Children.Add(new TextBlock
             {
-                Text = library.Pages[index].Name,
+                Text = pageName == $"分頁 {pageNumber}" ? "分頁" : pageName,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
             var button = new Button
@@ -170,14 +180,14 @@ public partial class MainWindow : Window
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 FontSize = 12,
                 FontWeight = index == selected ? FontWeights.Bold : FontWeights.Normal,
-                ToolTip = library.Pages[index].Name
+                ToolTip = pageName
             };
             if (index == selected)
             {
                 button.SetResourceReference(BackgroundProperty, "Accent");
                 button.SetResourceReference(ForegroundProperty, SystemParameters.HighContrast ? SystemColors.HighlightTextBrushKey : "Surface");
             }
-            AutomationProperties.SetName(button, $"分頁 {(index + 1) % 10}：{library.Pages[index].Name}");
+            AutomationProperties.SetName(button, $"分頁 {pageNumber}：{pageName}");
             button.Click += (_, _) => SelectPage(pageIndex, true);
             Tabs.Children.Add(button);
         }
@@ -218,10 +228,17 @@ public partial class MainWindow : Window
         var label = new TextBlock { Text = key, FontSize = 11, FontWeight = FontWeights.SemiBold };
         label.SetResourceReference(ForegroundProperty, "Muted");
         var keyRow = new DockPanel { LastChildFill = false };
-        keyRow.Children.Add(label);
+        var keycap = new Border
+        {
+            Child = label, Padding = new Thickness(4, 0, 4, 0), CornerRadius = new CornerRadius(3),
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        keycap.SetResourceReference(Border.BackgroundProperty, "KeyFill");
+        keyRow.Children.Add(keycap);
         if (showItem)
         {
-            var image = new Image { Width = 16, Height = 16, Stretch = System.Windows.Media.Stretch.Uniform };
+            var size = favorite ? 20 : 26;
+            var image = new Image { Width = size, Height = size, Stretch = System.Windows.Media.Stretch.Uniform };
             DockPanel.SetDock(image, Dock.Right);
             keyRow.Children.Add(image);
             _ = SetShortcutIcon(image, item!);
@@ -420,7 +437,7 @@ public partial class MainWindow : Window
             updateTimer.Stop();
             return;
         }
-        nextCheck = DateTimeOffset.UtcNow;
+        nextCheck = DateTimeOffset.UtcNow.AddMinutes(lastUpdateFailed ? 30 : 0);
         updateTimer.Start();
         _ = AutomaticUpdateTick();
     }
@@ -428,20 +445,10 @@ public partial class MainWindow : Window
     private async Task AutomaticUpdateTick()
     {
         var now = DateTimeOffset.UtcNow;
-        if (stagedUpdate is not null)
-        {
-            if (!manuallyRequestedUpdate && CanInstallWhileIdle(now))
-                InstallReadyUpdate();
-            return;
-        }
-        if (now < nextCheck || checkingUpdate) return;
+        if (stagedUpdate is not null || now < nextCheck || checkingUpdate) return;
         nextCheck = now.AddHours(4);
         await CheckUpdate(null);
     }
-
-    private bool CanInstallWhileIdle(DateTimeOffset now) =>
-        library.Preferences.SilentUpdates && !OwnedWindows.Cast<Window>().Any(window => window.IsVisible)
-        && ((!IsActive && now - idleSince >= TimeSpan.FromMinutes(1)) || Updates.SystemIdleFor(TimeSpan.FromMinutes(5)));
 
     private void OpenAbout(object sender, RoutedEventArgs e) => Product.About(this, CheckUpdate).ShowDialog();
 
@@ -455,9 +462,7 @@ public partial class MainWindow : Window
         if (stagedUpdate is not null)
         {
             if (dialog is not null)
-                MessageBox.Show(dialog, manuallyRequestedUpdate
-                    ? "更新已下載。可從系統匣選「安裝已下載的更新」，或在結束 KeyCase 時安裝。"
-                    : "更新已下載，KeyCase 閒置時會自行安裝。", "KeyCase");
+                MessageBox.Show(dialog, "更新已下載。可從系統匣選「安裝已下載的更新」，或在結束 KeyCase 時安裝。", "KeyCase");
             return;
         }
 
@@ -470,23 +475,28 @@ public partial class MainWindow : Window
                 if (dialog?.IsVisible == true) MessageBox.Show(dialog, $"目前已是最新版（{Product.Version}）。", "KeyCase");
                 return;
             }
-            if (dialog is not null &&
+            var installAutomatically = library.Preferences.SilentUpdates;
+            if (dialog is null && !installAutomatically) return;
+            if (!installAutomatically && dialog is not null &&
                 (!dialog.IsVisible || MessageBox.Show(dialog,
                     $"有新版本 {release.Version}。要現在下載嗎？下載後可從系統匣安裝。", "KeyCase",
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes))
                 return;
 
             var path = await Updates.DownloadAsync(release, updateLifetime.Token);
-            if (updateLifetime.IsCancellationRequested || (dialog is null && !library.Preferences.SilentUpdates))
+            if (updateLifetime.IsCancellationRequested || (installAutomatically && !library.Preferences.SilentUpdates))
             {
                 Updates.DeleteStaged(path);
                 return;
             }
             stagedUpdate = path;
-            manuallyRequestedUpdate = dialog is not null;
-            Status.Text = manuallyRequestedUpdate
-                ? $"已下載 {release.Version}，可從系統匣安裝更新。"
-                : $"已下載 {release.Version}，將在 KeyCase 閒置時更新。";
+            manuallyRequestedUpdate = !installAutomatically;
+            if (!manuallyRequestedUpdate)
+            {
+                InstallReadyUpdate();
+                return;
+            }
+            Status.Text = $"已下載 {release.Version}，可從系統匣安裝更新。";
             if (dialog?.IsVisible == true) MessageBox.Show(dialog, Status.Text, "KeyCase");
         }
         catch (OperationCanceledException) when (updateLifetime.IsCancellationRequested) { }
@@ -507,6 +517,7 @@ public partial class MainWindow : Window
         try
         {
             if (!File.Exists(notice)) return;
+            lastUpdateFailed = true;
             Status.Text = $"上次更新未完成：{File.ReadAllText(notice)}";
             File.Delete(notice);
         }

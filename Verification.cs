@@ -57,7 +57,8 @@ internal static partial class Verification
         imported = LibraryFile.Import(legacy, imported);
         Check(imported.Favorites[59].Target == "wt.exe" && imported.Pages[0].Name == "工作", "匯入常用列");
         var verifyTray = expectedSettings == "tray";
-        imported = imported with { Preferences = verifyTray ? new Preferences() : new Preferences(Hotkey: "停用") };
+        const string trayTestChord = "Ctrl + Alt + Shift + F9";
+        imported = imported with { Preferences = new Preferences(Hotkey: verifyTray ? trayTestChord : "停用") };
         LibraryFile.Save(settings, imported);
         LibraryFile.Save(settings, imported);
         Check(File.Exists(settings + ".bak") && LibraryFile.Load(settings).Favorites.Count == 2, "儲存、重讀與備份");
@@ -74,7 +75,7 @@ internal static partial class Verification
         if (verifyTray)
         {
             var handle = new WindowInteropHelper(window).Handle;
-            Check(!window.Status.Text.Contains("無法註冊", StringComparison.Ordinal), "Default hotkey registration");
+            Check(!window.Status.Text.Contains("無法註冊", StringComparison.Ordinal), "Test hotkey registration");
             SendMessage(handle, 0x0312, 1, 0);
             Check(!window.IsVisible, "Registered hotkey must hide a visible window");
             SendMessage(handle, 0x0312, 1, 0);
@@ -85,14 +86,14 @@ internal static partial class Verification
             SendMessage(handle, 0x0312, 1, 0);
             Check(window.IsVisible, "Hotkey must restore a window closed to the tray");
             var settingsBefore = LibraryFile.Load(settings);
-            Check(settingsBefore.Preferences.Hotkey == HotkeyChord.Default, "Tray must preserve the configured hotkey");
+            Check(settingsBefore.Preferences.Hotkey == trayTestChord, "Tray must preserve the configured hotkey");
             window.WindowState = WindowState.Minimized;
             SendMessage(handle, 0x0312, 1, 0);
             Check(window.IsVisible && window.WindowState == WindowState.Normal, "Hotkey must restore a minimized window");
         }
-        Check(window.Title == "KeyCase", "Application title");
+        Check(window.Title == $"KeyCase v{Product.Version}", "Application title shows the current version");
         Check(window.HeaderText.Text == "KeyCase", "Application heading");
-        Check(window.Icon is not null && window.VersionText.Text == $"v{Product.Version}", "Application icon and version");
+        Check(window.Icon is not null, "Application icon");
         Check(HotkeyChord.TryParse("Ctrl + Alt + Space", out var legacyHotkey) &&
               legacyHotkey == new HotkeyChord(ModifierKeys.Control | ModifierKeys.Alt, Key.Space), "Legacy hotkey");
         var defaultSetting = Library.Empty().Preferences.Hotkey;
@@ -129,21 +130,47 @@ internal static partial class Verification
             }
             catch (InvalidDataException) { }
         }
+        Check(System.Text.Json.JsonSerializer.Deserialize<Preferences>("{}")!.MinimizeOnClose,
+            "Legacy preferences default to tray on close");
+        Capture(window, screenshot);
+        if (expectedSettings == "design")
+        {
+            Forms.Settings(window, new Preferences(), dialog =>
+            {
+                Capture(dialog, screenshot + ".settings.png");
+                dialog.Close();
+            });
+            window.Width = window.MinWidth;
+            window.Height = window.MinHeight;
+            Capture(window, screenshot + ".compact.png");
+            var withoutMinimize = Path.Combine(directory.FullName, "close.json");
+            LibraryFile.Save(withoutMinimize, imported with { Preferences = new Preferences(Hotkey: "停用", MinimizeOnClose: false) });
+            var closable = new MainWindow(null, withoutMinimize);
+            closable.Show();
+            closable.Close();
+            Check(!closable.HasTrayIcon, "Closing with minimize-on-close off exits the launcher");
+        }
+        window.ExitLauncher();
+        if (verifyTray) Check(!window.HasTrayIcon, "Explicit exit must dispose the tray icon");
+    }
+
+    private static void Capture(Window window, string screenshot)
+    {
+        window.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => { }));
         window.UpdateLayout();
-        var image = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        var content = (FrameworkElement)window.Content;
+        var image = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         var capture = new DrawingVisual();
         using (var drawing = capture.RenderOpen())
         {
-            var bounds = new Rect(0, 0, window.ActualWidth, window.ActualHeight);
+            var bounds = new Rect(0, 0, content.ActualWidth, content.ActualHeight);
             drawing.DrawRectangle(window.Background, null, bounds);
-            drawing.DrawRectangle(new VisualBrush((Visual)window.Content) { Stretch = Stretch.None }, null, bounds);
+            drawing.DrawRectangle(new VisualBrush(content) { Stretch = Stretch.None }, null, bounds);
         }
         image.Render(capture);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(image));
         using (var output = File.Create(screenshot)) encoder.Save(output);
-        window.ExitLauncher();
-        if (verifyTray) Check(!window.HasTrayIcon, "Explicit exit must dispose the tray icon");
     }
 
     private static void Check(bool valid, string scenario)

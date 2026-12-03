@@ -60,11 +60,12 @@ internal static class Forms
             : null;
     }
 
-    public static Preferences? Settings(Window owner, Preferences previous)
+    public static Preferences? Settings(Window owner, Preferences previous, Action<Window>? shown = null)
     {
-        var (dialog, panel) = Create(owner, "設定", 410);
+        var (dialog, panel) = Create(owner, "KeyCase 設定", 420);
         var currentHotkey = previous.Hotkey;
-        var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var keys = SettingsSection(panel, "喚出 KeyCase");
+        var row = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
         var clear = new Button { Content = "停用", Margin = new Thickness(6, 0, 0, 0) };
         var record = new Button { Content = "錄製熱鍵", Margin = new Thickness(6, 0, 0, 0) };
         var hotkey = new TextBox { Text = HotkeyChord.Display(currentHotkey), IsReadOnly = true, IsTabStop = false };
@@ -74,7 +75,7 @@ internal static class Forms
         row.Children.Add(clear);
         row.Children.Add(record);
         row.Children.Add(hotkey);
-        panel.Children.Add(row);
+        keys.Children.Add(row);
         record.Click += (_, _) =>
         {
             hotkey.Focus();
@@ -91,28 +92,48 @@ internal static class Forms
             hotkey.Text = HotkeyChord.Display(currentHotkey);
             record.Focus();
         };
-        var top = new CheckBox { Content = "永遠置頂", IsChecked = previous.StayOnTop, Margin = new Thickness(0, 8, 0, 0) };
-        var hide = new CheckBox { Content = "啟動捷徑後最小化", IsChecked = previous.HideAfterLaunch, Margin = new Thickness(0, 8, 0, 0) };
-        panel.Children.Add(top);
-        panel.Children.Add(hide);
-        var updates = new CheckBox
-        {
-            Content = "全自動靜默更新", IsChecked = previous.SilentUpdates,
-            Margin = new Thickness(0, 8, 0, 0)
-        };
-        panel.Children.Add(updates);
-        var updateHelp = new TextBlock
-        {
-            Text = "背景檢查與下載。KeyCase 閒置時自行更新並重新開啟。",
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(18, 3, 0, 0)
-        };
-        updateHelp.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        panel.Children.Add(updateHelp);
+        var window = SettingsSection(panel, "視窗");
+        var minimizeOnClose = SettingsOption(window, "關閉時最小化", previous.MinimizeOnClose,
+            "按 × 時縮到系統匣。關閉這項設定後，按 × 會結束程式。");
+        var top = SettingsOption(window, "永遠置頂", previous.StayOnTop);
+        var hide = SettingsOption(window, "啟動捷徑後最小化", previous.HideAfterLaunch);
+        var updatesSection = SettingsSection(panel, "更新");
+        var updates = SettingsOption(updatesSection, "全自動靜默更新", previous.SilentUpdates,
+            "下載並驗證新版後，KeyCase 會立即結束並重新啟動。");
         Actions(dialog, panel, () => true);
+        if (shown is not null) dialog.Loaded += (_, _) => shown(dialog);
         return dialog.ShowDialog() == true
-            ? new Preferences(top.IsChecked == true, hide.IsChecked == true, currentHotkey, updates.IsChecked == true)
+            ? new Preferences(top.IsChecked == true, hide.IsChecked == true, currentHotkey, updates.IsChecked == true,
+                minimizeOnClose.IsChecked == true)
             : null;
+    }
+
+    private static StackPanel SettingsSection(Panel panel, string heading)
+    {
+        var section = new StackPanel();
+        section.Children.Add(new TextBlock { Text = heading, FontWeight = FontWeights.SemiBold });
+        var border = new Border
+        {
+            Child = section, Margin = new Thickness(0, 0, 0, 7), Padding = new Thickness(12, 9, 12, 10),
+            CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1)
+        };
+        border.SetResourceReference(Border.BackgroundProperty, "Surface");
+        border.SetResourceReference(Border.BorderBrushProperty, "Line");
+        panel.Children.Add(border);
+        return section;
+    }
+
+    private static CheckBox SettingsOption(Panel panel, string name, bool enabled, string? help = null)
+    {
+        var checkBox = new CheckBox { Content = name, IsChecked = enabled, Margin = new Thickness(0, 7, 0, 0) };
+        panel.Children.Add(checkBox);
+        if (help is not null)
+        {
+            var note = new TextBlock { Text = help, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(18, 3, 0, 0) };
+            note.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            panel.Children.Add(note);
+        }
+        return checkBox;
     }
 
     public static string? AskName(Window owner, string title, string initial)

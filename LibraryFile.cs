@@ -13,7 +13,7 @@ internal sealed record Shortcut(string Name, string Target, string Arguments = "
 internal sealed record Page(string Name, Dictionary<int, Shortcut> Shortcuts);
 
 internal sealed record Preferences(bool StayOnTop = false, bool HideAfterLaunch = false, string Hotkey = HotkeyChord.Default,
-    bool SilentUpdates = false);
+    bool SilentUpdates = false, bool MinimizeOnClose = true);
 
 internal sealed record Library(List<Page> Pages, Dictionary<int, Shortcut> Favorites, Preferences Preferences)
 {

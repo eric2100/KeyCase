@@ -25,6 +25,11 @@ public partial class App : Application
             Resources["Line"] = SystemColors.WindowTextBrush;
             Resources["Accent"] = SystemColors.HighlightBrush;
             Resources["Tint"] = SystemColors.WindowBrush;
+            Resources["KeyFill"] = SystemColors.WindowBrush;
+            Resources["Toolbar"] = SystemColors.WindowBrush;
+            Resources["ToolbarButton"] = SystemColors.WindowBrush;
+            Resources["ToolbarLine"] = SystemColors.WindowTextBrush;
+            Resources["ToolbarInk"] = SystemColors.WindowTextBrush;
         }
 
         if (e.Args.Length is 2 or 3 && e.Args[0] == "--verify")
@@ -47,11 +52,11 @@ public partial class App : Application
             int.TryParse(e.Args[2], out var processId) && long.TryParse(e.Args[3], out var startTicks))
         {
             var target = e.Args[1];
+            var restart = e.Args.Length == 5 && e.Args[4] is "normal" or "minimized" or "hidden";
             try
             {
                 Updates.Install(target, processId, startTicks);
-                if (e.Args.Length == 5 && e.Args[4] is "normal" or "minimized" or "hidden")
-                    Updates.Reopen(target, e.Args[4]);
+                if (restart) Updates.Reopen(target, e.Args[4]);
                 Shutdown(0);
             }
             catch (Exception error)
@@ -64,22 +69,28 @@ public partial class App : Application
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
+                if (restart)
+                {
+                    try { Updates.Reopen(target, e.Args[4]); }
+                    catch (Exception reopenError) when (reopenError is IOException or InvalidDataException or UnauthorizedAccessException
+                        or System.ComponentModel.Win32Exception or InvalidOperationException) { }
+                }
                 Shutdown(1);
             }
             return;
         }
 
+        var resume = e.Args is ["--resume-after-update", "normal" or "minimized" or "hidden"];
         instance = new Mutex(initiallyOwned: true, InstanceName(LibraryFile.Location), out var firstInstance);
         if (!firstInstance)
         {
             instance.Dispose();
             instance = null;
-            MessageBox.Show("KeyCase 已開啟。請從工作列或用快速鍵切回原視窗。", "KeyCase");
+            if (!resume) MessageBox.Show("KeyCase 已開啟。請從工作列或用快速鍵切回原視窗。", "KeyCase");
             Shutdown();
             return;
         }
         Updates.Cleanup();
-        var resume = e.Args is ["--resume-after-update", "normal" or "minimized" or "hidden"];
         var window = new MainWindow(resume ? null : e.Args.FirstOrDefault());
         SessionEnding += (_, _) => window.AllowSessionExit();
         if (resume)
