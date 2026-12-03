@@ -1,0 +1,71 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace KeyCase;
+
+internal static class Verification
+{
+    public static void Run(string screenshot)
+    {
+        var directory = Directory.CreateTempSubdirectory("KeyCase-smoke-");
+        var legacy = Path.Combine(directory.FullName, "legacy.mld");
+        var settings = Path.Combine(directory.FullName, "settings.json");
+        File.WriteAllText(legacy, """
+            <TabControlData>
+              <Tab><ID>1</ID><Text>工作</Text>
+                <Button><ID>16</ID><Text>記事本</Text><Filename>notepad.exe</Filename><Arguments>/A</Arguments></Button>
+                <Button><ID>19</ID><Text>工作資料夾</Text><Filename>C:\Windows</Filename></Button>
+                <Button><ID>30</ID><Text>瀏覽器</Text><Filename>https://example.com</Filename></Button>
+                <Button><ID>47</ID><Text>檔案總管</Text><Filename>explorer.exe</Filename></Button>
+              </Tab>
+              <Tab><ID>2</ID><Text>個人</Text></Tab>
+              <Tab><ID>0</ID><Text>備用</Text><Button><ID>53</ID><Filename>calc.exe</Filename></Button></Tab>
+            </TabControlData>
+            """);
+        var imported = LibraryFile.Import(legacy, Library.Empty());
+        Check(imported.Pages.Count == 10 && imported.Pages[9].Name == "備用", "分頁 0");
+        Check(imported.Pages[0].Shortcuts[16].Arguments == "/A" &&
+              imported.Pages[9].Shortcuts[53].Target == "calc.exe", "格位與參數");
+        File.WriteAllText(legacy, """
+            <FavoritesBarData><Button><ID>59</ID><Text>終端機</Text><Filename>wt.exe</Filename></Button>
+            <Button><ID>64</ID><Text>下載資料夾</Text><Filename>C:\Windows</Filename></Button></FavoritesBarData>
+            """);
+        imported = LibraryFile.Import(legacy, imported);
+        Check(imported.Favorites[59].Target == "wt.exe" && imported.Pages[0].Name == "工作", "匯入常用列");
+        imported = imported with { Preferences = new Preferences(Hotkey: "停用") };
+        LibraryFile.Save(settings, imported);
+        LibraryFile.Save(settings, imported);
+        Check(File.Exists(settings + ".bak") && LibraryFile.Load(settings).Favorites.Count == 2, "儲存、重讀與備份");
+        File.WriteAllText(legacy, "<!DOCTYPE root [<!ENTITY data SYSTEM 'file:///C:/Windows/win.ini'>]><root>&data;</root>");
+        try
+        {
+            LibraryFile.Import(legacy, imported);
+            throw new InvalidOperationException("未拒絕 DTD。");
+        }
+        catch (System.Xml.XmlException) { }
+
+        var window = new MainWindow(null, settings);
+        window.Show();
+        window.UpdateLayout();
+        var image = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        var capture = new DrawingVisual();
+        using (var drawing = capture.RenderOpen())
+        {
+            var bounds = new Rect(0, 0, window.ActualWidth, window.ActualHeight);
+            drawing.DrawRectangle(window.Background, null, bounds);
+            drawing.DrawRectangle(new VisualBrush((Visual)window.Content) { Stretch = Stretch.None }, null, bounds);
+        }
+        image.Render(capture);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using (var output = File.Create(screenshot)) encoder.Save(output);
+        window.Close();
+    }
+
+    private static void Check(bool valid, string scenario)
+    {
+        if (!valid) throw new InvalidOperationException(scenario);
+    }
+}

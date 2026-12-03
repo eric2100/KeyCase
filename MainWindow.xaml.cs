@@ -1,0 +1,392 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using Microsoft.Win32;
+
+namespace KeyCase;
+
+public partial class MainWindow : Window
+{
+    private const string KeyLabels = "QWERTYUIOPASDFGHJKL;ZXCVBNM,./";
+    private readonly string path;
+    private Library library;
+    private int selected;
+    private GlobalHotkey? hotkey;
+    private bool canSave = true;
+
+    public MainWindow() : this(null) { }
+
+    internal MainWindow(string? openPath, string? libraryPath = null)
+    {
+        path = libraryPath ?? LibraryFile.Location;
+        library = Library.Empty();
+        InitializeComponent();
+        try
+        {
+            library = LibraryFile.Load(path);
+        }
+        catch (Exception error)
+        {
+            canSave = false;
+            Loaded += (_, _) => ShowError("無法讀取捷徑設定。請檢查設定檔或用備份還原後再開啟鍵匣。", error);
+        }
+        Topmost = library.Preferences.StayOnTop;
+        Render();
+        if (openPath is not null) Loaded += (_, _) => ImportPath(openPath);
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        hotkey = new GlobalHotkey((HwndSource)PresentationSource.FromVisual(this), ShowLauncher);
+        if (!hotkey.Set(library.Preferences.Hotkey)) Status.Text = "喚出鍵匣的快速鍵已被占用，可到設定更換。";
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        hotkey?.Dispose();
+        base.OnClosed(e);
+    }
+
+    private void ShowLauncher()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        Focus();
+    }
+
+    private void Render()
+    {
+        if (Tabs is null || Slots is null || Favorites is null) return;
+        Tabs.Children.Clear();
+        for (var index = 0; index < library.Pages.Count; index++)
+        {
+            var pageIndex = index;
+            var button = new Button
+            {
+                Content = new TextBlock
+                {
+                    Text = $"{(index + 1) % 10}  {library.Pages[index].Name}",
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                },
+                Padding = new Thickness(6, 5, 6, 5),
+                Margin = new Thickness(0, 0, 4, 0),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                FontWeight = index == selected ? FontWeights.Bold : FontWeights.Normal,
+                ToolTip = library.Pages[index].Name
+            };
+            if (index == selected)
+            {
+                button.SetResourceReference(BackgroundProperty, "Accent");
+                button.SetResourceReference(ForegroundProperty, SystemParameters.HighContrast ? SystemColors.HighlightTextBrushKey : "Surface");
+            }
+            AutomationProperties.SetName(button, $"分頁 {(index + 1) % 10}：{library.Pages[index].Name}");
+            button.Click += (_, _) => SelectPage(pageIndex, true);
+            Tabs.Children.Add(button);
+        }
+
+        Favorites.Children.Clear();
+        foreach (var slot in LibraryFile.Favorites)
+            Favorites.Children.Add(MakeSlot(slot, "F" + (slot - 58), library.Favorites, true));
+
+        Slots.Children.Clear();
+        var shortcuts = library.Pages[selected].Shortcuts;
+        for (var index = 0; index < LibraryFile.Slots.Length; index++)
+            Slots.Children.Add(MakeSlot(LibraryFile.Slots[index], KeyLabels[index].ToString(), shortcuts, false));
+
+        var count = library.Favorites.Values.Count(Matches) + shortcuts.Values.Count(Matches);
+        Status.Text = Search.Text.Trim().Length > 0
+            ? $"這個分頁和常用列有 {count} 筆符合"
+            : shortcuts.Count == 0
+                ? "點空格或拖入檔案，即可新增捷徑。"
+                : "按 1–0 切換分頁。按格上的鍵啟動，按右鍵編輯。";
+    }
+
+    private Button MakeSlot(int slot, string key, Dictionary<int, Shortcut> entries, bool favorite)
+    {
+        entries.TryGetValue(slot, out var item);
+        var name = item?.Name ?? "新增捷徑";
+        var showItem = item is not null && Matches(item);
+        var candidate = new Button
+        {
+            Margin = new Thickness(2),
+            Padding = new Thickness(6, 4, 6, 4),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            AllowDrop = true,
+            ToolTip = item is null ? "新增捷徑" : string.Join("\n", new[] { item.Name, item.Description, item.Target }.Where(value => value.Length > 0))
+        };
+        AutomationProperties.SetName(candidate, $"{key} {name}");
+        var contents = new DockPanel();
+        var label = new TextBlock { Text = key, FontSize = 11, FontWeight = FontWeights.SemiBold };
+        label.SetResourceReference(ForegroundProperty, "Muted");
+        DockPanel.SetDock(label, Dock.Top);
+        contents.Children.Add(label);
+        contents.Children.Add(new TextBlock
+        {
+            Text = showItem ? name : item is null ? "＋" : "",
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = item is null ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+            FontWeight = showItem ? FontWeights.SemiBold : FontWeights.Normal
+        });
+        candidate.Content = contents;
+        candidate.IsEnabled = item is null || showItem;
+        if (!showItem) candidate.SetResourceReference(BackgroundProperty, "Canvas");
+        candidate.Click += (_, _) => { if (item is null) Edit(slot, favorite); else Launch(item); };
+        var menu = new ContextMenu();
+        var edit = new MenuItem { Header = item is null ? "新增捷徑" : "編輯捷徑" };
+        edit.Click += (_, _) => Edit(slot, favorite);
+        menu.Items.Add(edit);
+        if (item is not null)
+        {
+            var remove = new MenuItem { Header = "刪除捷徑" };
+            remove.Click += (_, _) =>
+            {
+                if (Confirm($"要刪除「{item.Name}」嗎？")) SetSlot(slot, favorite, null);
+            };
+            menu.Items.Add(remove);
+        }
+        candidate.ContextMenu = menu;
+        candidate.DragOver += (_, e) =>
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        };
+        candidate.Drop += (_, e) =>
+        {
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } paths)
+                Edit(slot, favorite, paths[0]);
+            else
+                Status.Text = "一次可拖入一個檔案或資料夾。";
+            e.Handled = true;
+        };
+        return candidate;
+    }
+
+    private bool Matches(Shortcut item)
+    {
+        var query = Search.Text.Trim();
+        return query.Length == 0 || new[] { item.Name, item.Target, item.Description }
+            .Any(value => value.Contains(query, StringComparison.CurrentCultureIgnoreCase));
+    }
+
+    private void SearchChanged(object sender, TextChangedEventArgs e) => Render();
+
+    private void SelectPage(int index, bool focus)
+    {
+        selected = index;
+        Render();
+        if (focus) ((Button)Tabs.Children[index]).Focus();
+    }
+
+    private void HandleKey(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
+        {
+            Search.Focus();
+            Search.SelectAll();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Escape && Search.Text.Length > 0)
+        {
+            Search.Clear();
+            ((Button)Tabs.Children[selected]).Focus();
+            e.Handled = true;
+            return;
+        }
+        if (Search.IsKeyboardFocused || Keyboard.Modifiers != ModifierKeys.None || e.IsRepeat) return;
+
+        if (e.Key is >= Key.D0 and <= Key.D9 or >= Key.NumPad0 and <= Key.NumPad9)
+        {
+            var digit = e.Key <= Key.D9 ? e.Key - Key.D0 : e.Key - Key.NumPad0;
+            var index = (digit + 9) % 10;
+            if (index < library.Pages.Count) SelectPage(index, true);
+            e.Handled = true;
+            return;
+        }
+
+        var code = GlobalHotkey.ScanCode(e.Key);
+        if ((library.Favorites.TryGetValue(code, out var item) ||
+             library.Pages[selected].Shortcuts.TryGetValue(code, out item)) && Matches(item))
+        {
+            Launch(item);
+            e.Handled = true;
+        }
+    }
+
+    private void Edit(int slot, bool favorite, string? target = null)
+    {
+        var entries = favorite ? library.Favorites : library.Pages[selected].Shortcuts;
+        entries.TryGetValue(slot, out var old);
+        var item = old ?? new Shortcut("", "");
+        if (target is not null)
+            item = item with { Name = Path.GetFileName(target.TrimEnd('\\', '/')), Target = target };
+        var result = Forms.EditShortcut(this, item);
+        if (result is not null) SetSlot(slot, favorite, result);
+    }
+
+    private void SetSlot(int slot, bool favorite, Shortcut? item)
+    {
+        var page = library.Pages[selected];
+        var entries = new Dictionary<int, Shortcut>(favorite ? library.Favorites : page.Shortcuts);
+        if (item is null) entries.Remove(slot); else entries[slot] = item;
+        var pages = library.Pages.ToList();
+        if (!favorite) pages[selected] = page with { Shortcuts = entries };
+        Commit(favorite ? library with { Favorites = entries } : library with { Pages = pages });
+    }
+
+    private void AddTab(object sender, RoutedEventArgs e)
+    {
+        if (library.Pages.Count == 10)
+        {
+            Status.Text = "最多可設 10 個分頁。";
+            return;
+        }
+        var name = Forms.AskName(this, "新增分頁", $"分頁 {(library.Pages.Count + 1) % 10}");
+        if (name is not null && Commit(library with { Pages = [.. library.Pages, new Page(name, [])] }))
+            SelectPage(library.Pages.Count - 1, true);
+    }
+
+    private void TabOptions(object sender, RoutedEventArgs e)
+    {
+        var choice = new ContextMenu { PlacementTarget = (Button)sender };
+        var rename = new MenuItem { Header = "重新命名" };
+        rename.Click += (_, _) =>
+        {
+            var name = Forms.AskName(this, "重新命名分頁", library.Pages[selected].Name);
+            if (name is null) return;
+            var pages = library.Pages.ToList();
+            pages[selected] = pages[selected] with { Name = name };
+            Commit(library with { Pages = pages });
+        };
+        var delete = new MenuItem { Header = "刪除分頁", IsEnabled = library.Pages.Count > 1 };
+        delete.Click += (_, _) =>
+        {
+            if (!Confirm($"要刪除「{library.Pages[selected].Name}」和裡面的捷徑嗎？")) return;
+            var pages = library.Pages.ToList();
+            pages.RemoveAt(selected);
+            Commit(library with { Pages = pages });
+        };
+        choice.Items.Add(rename);
+        choice.Items.Add(delete);
+        choice.IsOpen = true;
+    }
+
+    private void OpenSettings(object sender, RoutedEventArgs e)
+    {
+        var next = Forms.Settings(this, library.Preferences);
+        if (next is null || !Commit(library with { Preferences = next })) return;
+        Topmost = next.StayOnTop;
+        if (hotkey?.Set(next.Hotkey) == false) Status.Text = "這組快速鍵已被占用，請到設定更換。";
+    }
+
+    private void Import(object sender, RoutedEventArgs e)
+    {
+        var picker = new OpenFileDialog { Filter = "MaxLauncher 設定 (*.mld;favorites.cfg)|*.mld;favorites.cfg|所有檔案 (*.*)|*.*" };
+        if (picker.ShowDialog(this) == true) ImportPath(picker.FileName);
+    }
+
+    private void ImportPath(string importPath)
+    {
+        try
+        {
+            var next = LibraryFile.Import(importPath, library);
+            var favorites = !ReferenceEquals(next.Favorites, library.Favorites);
+            var target = favorites ? "常用列" : "分頁和捷徑";
+            if (Confirm($"匯入「{Path.GetFileName(importPath)}」會取代鍵匣目前的{target}。要繼續嗎？") && Commit(next))
+                Status.Text = $"已匯入{target}。";
+        }
+        catch (Exception error)
+        {
+            ShowError("無法匯入這個設定檔。", error);
+        }
+    }
+
+    private bool Commit(Library next)
+    {
+        if (!canSave)
+        {
+            Status.Text = "請先修正設定檔，再重新開啟鍵匣。";
+            return false;
+        }
+        try
+        {
+            LibraryFile.Save(path, next);
+            library = next;
+            selected = Math.Min(selected, library.Pages.Count - 1);
+            Render();
+            return true;
+        }
+        catch (Exception error)
+        {
+            ShowError("無法儲存變更。請確認設定資料夾可寫入。", error);
+            return false;
+        }
+    }
+
+    private void Launch(Shortcut item)
+    {
+        var items = string.IsNullOrWhiteSpace(item.Group)
+            ? [item]
+            : library.Favorites.Values.Concat(library.Pages.SelectMany(page => page.Shortcuts.Values))
+                .Where(shortcut => shortcut.Group == item.Group && shortcut.Target.Length > 0).ToArray();
+        List<string> errors = [];
+        foreach (var shortcut in items)
+        {
+            try
+            {
+                var target = Resolve(shortcut.Target, shortcut.RelativeTo);
+                if (target.EndsWith(".mld", StringComparison.OrdinalIgnoreCase))
+                {
+                    ImportPath(target);
+                    continue;
+                }
+                var start = new ProcessStartInfo(target, shortcut.Arguments)
+                {
+                    UseShellExecute = true,
+                    WorkingDirectory = Resolve(shortcut.WorkingDirectory, shortcut.RelativeTo),
+                    Verb = shortcut.AsAdministrator ? "runas" : "",
+                    WindowStyle = shortcut.WindowStyle switch
+                    {
+                        1 => ProcessWindowStyle.Hidden,
+                        2 => ProcessWindowStyle.Minimized,
+                        3 => ProcessWindowStyle.Maximized,
+                        _ => ProcessWindowStyle.Normal
+                    }
+                };
+                using var process = Process.Start(start);
+            }
+            catch (Win32Exception error) when (error.NativeErrorCode == 1223) { }
+            catch (Exception error)
+            {
+                errors.Add($"{shortcut.Name}：{error.Message}");
+            }
+        }
+        if (errors.Count > 0) ShowError("有捷徑無法啟動。請檢查目標和路徑。", new InvalidOperationException(string.Join("\n", errors)));
+        else if (library.Preferences.HideAfterLaunch) WindowState = WindowState.Minimized;
+    }
+
+    private static string Resolve(string value, string baseDirectory)
+    {
+        value = Environment.ExpandEnvironmentVariables(value.Trim());
+        if (value.Length == 0 || baseDirectory.Length == 0 || Path.IsPathRooted(value) ||
+            Uri.TryCreate(value, UriKind.Absolute, out _)) return value;
+
+        var candidate = Path.GetFullPath(value, baseDirectory);
+        return File.Exists(candidate) || Directory.Exists(candidate) || value.Contains('\\') || value.Contains('/')
+            ? candidate : value;
+    }
+
+    private bool Confirm(string question) => MessageBox.Show(this, question, "鍵匣",
+        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+    private void ShowError(string message, Exception error) =>
+        MessageBox.Show(this, message + "\n\n" + error.Message, "鍵匣", MessageBoxButton.OK, MessageBoxImage.Error);
+}
