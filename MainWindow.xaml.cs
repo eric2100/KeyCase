@@ -67,16 +67,27 @@ public partial class MainWindow : Window
         for (var index = 0; index < library.Pages.Count; index++)
         {
             var pageIndex = index;
+            var tabLabel = new DockPanel();
+            var key = new TextBlock
+            {
+                Text = ((index + 1) % 10).ToString(),
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 4, 0)
+            };
+            DockPanel.SetDock(key, Dock.Left);
+            tabLabel.Children.Add(key);
+            tabLabel.Children.Add(new TextBlock
+            {
+                Text = library.Pages[index].Name,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
             var button = new Button
             {
-                Content = new TextBlock
-                {
-                    Text = $"{(index + 1) % 10}  {library.Pages[index].Name}",
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                },
-                Padding = new Thickness(6, 5, 6, 5),
+                Content = tabLabel,
+                Padding = new Thickness(4, 5, 4, 5),
                 Margin = new Thickness(0, 0, 4, 0),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                FontSize = 12,
                 FontWeight = index == selected ? FontWeights.Bold : FontWeights.Normal,
                 ToolTip = library.Pages[index].Name
             };

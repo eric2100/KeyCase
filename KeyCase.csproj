@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <AssemblyName>KeyCase</AssemblyName>
     <RootNamespace>KeyCase</RootNamespace>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
