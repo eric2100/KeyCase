@@ -50,7 +50,8 @@ public partial class App : Application
             try
             {
                 Updates.Install(target, processId, startTicks);
-                if (e.Args.Length == 5 && e.Args[4] is "normal" or "minimized") Updates.Reopen(target, e.Args[4]);
+                if (e.Args.Length == 5 && e.Args[4] is "normal" or "minimized" or "hidden")
+                    Updates.Reopen(target, e.Args[4]);
                 Shutdown(0);
             }
             catch (Exception error)
@@ -78,14 +79,16 @@ public partial class App : Application
             return;
         }
         Updates.Cleanup();
-        var resume = e.Args is ["--resume-after-update", "normal" or "minimized"];
+        var resume = e.Args is ["--resume-after-update", "normal" or "minimized" or "hidden"];
         var window = new MainWindow(resume ? null : e.Args.FirstOrDefault());
+        SessionEnding += (_, _) => window.AllowSessionExit();
         if (resume)
         {
             window.ShowActivated = false;
             if (e.Args[1] == "minimized") window.WindowState = WindowState.Minimized;
         }
         window.Show();
+        if (resume && e.Args[1] == "hidden") window.Hide();
     }
 
     protected override void OnExit(ExitEventArgs e)

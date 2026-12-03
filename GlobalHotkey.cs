@@ -7,6 +7,12 @@ namespace KeyCase;
 internal readonly record struct HotkeyChord(ModifierKeys Modifiers, Key Key)
 {
     public const string Disabled = "停用";
+    public const string Default = "Alt + Oem3";
+
+    public static string Display(string setting) =>
+        TryParse(setting, out var chord) && chord.Key == Key.Oem3
+            ? chord.ToString().Replace(chord.Key.ToString(), "`", StringComparison.Ordinal)
+            : setting;
 
     public override string ToString()
     {

@@ -67,7 +67,7 @@ internal static class Forms
         var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
         var clear = new Button { Content = "停用", Margin = new Thickness(6, 0, 0, 0) };
         var record = new Button { Content = "錄製熱鍵", Margin = new Thickness(6, 0, 0, 0) };
-        var hotkey = new TextBox { Text = currentHotkey, IsReadOnly = true, IsTabStop = false };
+        var hotkey = new TextBox { Text = HotkeyChord.Display(currentHotkey), IsReadOnly = true, IsTabStop = false };
         AutomationProperties.SetName(hotkey, "喚出 KeyCase 的熱鍵");
         DockPanel.SetDock(clear, Dock.Right);
         DockPanel.SetDock(record, Dock.Right);
@@ -81,13 +81,14 @@ internal static class Forms
             hotkey.Text = "請按下要使用的熱鍵";
         };
         clear.Click += (_, _) => hotkey.Text = currentHotkey = HotkeyChord.Disabled;
-        hotkey.LostKeyboardFocus += (_, _) => hotkey.Text = currentHotkey;
+        hotkey.LostKeyboardFocus += (_, _) => hotkey.Text = HotkeyChord.Display(currentHotkey);
         hotkey.PreviewKeyDown += (_, e) =>
         {
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
             e.Handled = true;
             if (e.IsRepeat || !HotkeyChord.IsMainKey(key)) return;
-            hotkey.Text = currentHotkey = new HotkeyChord(Keyboard.Modifiers, key).ToString();
+            currentHotkey = new HotkeyChord(Keyboard.Modifiers, key).ToString();
+            hotkey.Text = HotkeyChord.Display(currentHotkey);
             record.Focus();
         };
         var top = new CheckBox { Content = "永遠置頂", IsChecked = previous.StayOnTop, Margin = new Thickness(0, 8, 0, 0) };

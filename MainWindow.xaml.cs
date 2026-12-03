@@ -28,6 +28,8 @@ public partial class MainWindow : Window
     private DateTimeOffset idleSince = DateTimeOffset.UtcNow;
     private DateTimeOffset nextCheck;
     private bool resumeAfterUpdate;
+    private bool exitRequested;
+    private TrayIcon? tray;
 
     public MainWindow() : this(null) { }
 
@@ -59,7 +61,9 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        hotkey = new GlobalHotkey((HwndSource)PresentationSource.FromVisual(this), ShowLauncher);
+        tray = new TrayIcon(ShowLauncher, ToggleLauncher, InstallReadyUpdate, ExitLauncher,
+            () => IsVisible && WindowState != WindowState.Minimized, () => stagedUpdate is not null);
+        hotkey = new GlobalHotkey((HwndSource)PresentationSource.FromVisual(this), ToggleLauncher);
         if (!hotkey.Set(library.Preferences.Hotkey)) Status.Text = "喚出 KeyCase 的熱鍵無法註冊，可到設定更換。";
     }
 
@@ -68,16 +72,27 @@ public partial class MainWindow : Window
         updateLifetime.Cancel();
         updateTimer.Stop();
         hotkey?.Dispose();
+        tray?.Dispose();
+        tray = null;
         base.OnClosed(e);
     }
 
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
-        if (e.Cancel || stagedUpdate is null) return;
+        if (e.Cancel) return;
+        if (!exitRequested)
+        {
+            e.Cancel = true;
+            HideLauncher();
+            return;
+        }
+        if (stagedUpdate is null) return;
         try
         {
-            var resume = resumeAfterUpdate ? (WindowState == WindowState.Minimized ? "minimized" : "normal") : null;
+            var resume = resumeAfterUpdate
+                ? (!IsVisible ? "hidden" : WindowState == WindowState.Minimized ? "minimized" : "normal")
+                : null;
             Updates.QueueInstall(stagedUpdate, resume);
         }
         catch (Exception error)
@@ -88,8 +103,39 @@ public partial class MainWindow : Window
         stagedUpdate = null;
     }
 
+    internal bool HasTrayIcon => tray?.IsVisible == true;
+
+    internal void ExitLauncher()
+    {
+        exitRequested = true;
+        Close();
+    }
+
+    internal void AllowSessionExit() => exitRequested = true;
+
+    private void InstallReadyUpdate()
+    {
+        if (stagedUpdate is null) return;
+        resumeAfterUpdate = true;
+        ExitLauncher();
+    }
+
+    private void ToggleLauncher()
+    {
+        if (IsVisible && WindowState != WindowState.Minimized) HideLauncher();
+        else ShowLauncher();
+    }
+
+    private void HideLauncher()
+    {
+        if (OwnedWindows.Cast<Window>().Any(window => window.IsVisible)) return;
+        Hide();
+        idleSince = DateTimeOffset.UtcNow;
+    }
+
     private void ShowLauncher()
     {
+        if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
         Focus();
@@ -385,10 +431,7 @@ public partial class MainWindow : Window
         if (stagedUpdate is not null)
         {
             if (!manuallyRequestedUpdate && CanInstallWhileIdle(now))
-            {
-                resumeAfterUpdate = true;
-                Close();
-            }
+                InstallReadyUpdate();
             return;
         }
         if (now < nextCheck || checkingUpdate) return;
@@ -413,7 +456,7 @@ public partial class MainWindow : Window
         {
             if (dialog is not null)
                 MessageBox.Show(dialog, manuallyRequestedUpdate
-                    ? "更新已下載，關閉 KeyCase 後會安裝。"
+                    ? "更新已下載。可從系統匣選「安裝已下載的更新」，或在結束 KeyCase 時安裝。"
                     : "更新已下載，KeyCase 閒置時會自行安裝。", "KeyCase");
             return;
         }
@@ -429,7 +472,7 @@ public partial class MainWindow : Window
             }
             if (dialog is not null &&
                 (!dialog.IsVisible || MessageBox.Show(dialog,
-                    $"有新版本 {release.Version}。要現在下載，並在關閉 KeyCase 後安裝嗎？", "KeyCase",
+                    $"有新版本 {release.Version}。要現在下載嗎？下載後可從系統匣安裝。", "KeyCase",
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes))
                 return;
 
@@ -442,7 +485,7 @@ public partial class MainWindow : Window
             stagedUpdate = path;
             manuallyRequestedUpdate = dialog is not null;
             Status.Text = manuallyRequestedUpdate
-                ? $"已下載 {release.Version}，關閉 KeyCase 後更新。"
+                ? $"已下載 {release.Version}，可從系統匣安裝更新。"
                 : $"已下載 {release.Version}，將在 KeyCase 閒置時更新。";
             if (dialog?.IsVisible == true) MessageBox.Show(dialog, Status.Text, "KeyCase");
         }

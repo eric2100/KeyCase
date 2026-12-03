@@ -1,12 +1,14 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace KeyCase;
 
-internal static class Verification
+internal static partial class Verification
 {
     public static void Run(string screenshot, string? expectedSettings)
     {
@@ -54,7 +56,8 @@ internal static class Verification
             """);
         imported = LibraryFile.Import(legacy, imported);
         Check(imported.Favorites[59].Target == "wt.exe" && imported.Pages[0].Name == "工作", "匯入常用列");
-        imported = imported with { Preferences = new Preferences(Hotkey: "停用") };
+        var verifyTray = expectedSettings == "tray";
+        imported = imported with { Preferences = verifyTray ? new Preferences() : new Preferences(Hotkey: "停用") };
         LibraryFile.Save(settings, imported);
         LibraryFile.Save(settings, imported);
         Check(File.Exists(settings + ".bak") && LibraryFile.Load(settings).Favorites.Count == 2, "儲存、重讀與備份");
@@ -68,11 +71,35 @@ internal static class Verification
 
         var window = new MainWindow(null, settings);
         window.Show();
+        if (verifyTray)
+        {
+            var handle = new WindowInteropHelper(window).Handle;
+            Check(!window.Status.Text.Contains("無法註冊", StringComparison.Ordinal), "Default hotkey registration");
+            SendMessage(handle, 0x0312, 1, 0);
+            Check(!window.IsVisible, "Registered hotkey must hide a visible window");
+            SendMessage(handle, 0x0312, 1, 0);
+            Check(window.IsVisible, "Registered hotkey must show a hidden window");
+            Check(window.HasTrayIcon, "KeyCase notification icon");
+            window.Close();
+            Check(!window.IsVisible && window.HasTrayIcon, "Window close must keep the tray icon");
+            SendMessage(handle, 0x0312, 1, 0);
+            Check(window.IsVisible, "Hotkey must restore a window closed to the tray");
+            var settingsBefore = LibraryFile.Load(settings);
+            Check(settingsBefore.Preferences.Hotkey == HotkeyChord.Default, "Tray must preserve the configured hotkey");
+            window.WindowState = WindowState.Minimized;
+            SendMessage(handle, 0x0312, 1, 0);
+            Check(window.IsVisible && window.WindowState == WindowState.Normal, "Hotkey must restore a minimized window");
+        }
         Check(window.Title == "KeyCase", "Application title");
         Check(window.HeaderText.Text == "KeyCase", "Application heading");
         Check(window.Icon is not null && window.VersionText.Text == $"v{Product.Version}", "Application icon and version");
         Check(HotkeyChord.TryParse("Ctrl + Alt + Space", out var legacyHotkey) &&
               legacyHotkey == new HotkeyChord(ModifierKeys.Control | ModifierKeys.Alt, Key.Space), "Legacy hotkey");
+        var defaultSetting = Library.Empty().Preferences.Hotkey;
+        Check(HotkeyChord.TryParse(defaultSetting, out var defaultHotkey) &&
+              defaultHotkey.Modifiers == ModifierKeys.Alt &&
+              KeyInterop.VirtualKeyFromKey(defaultHotkey.Key) == 0xC0 &&
+              HotkeyChord.Display(defaultSetting) == "Alt + `", "Default hotkey");
         var custom = new HotkeyChord(ModifierKeys.Windows | ModifierKeys.Control | ModifierKeys.Shift, Key.F11);
         Check(HotkeyChord.TryParse(custom.ToString(), out var parsed) && parsed == custom &&
               !HotkeyChord.TryParse("Ctrl + LeftShift", out _), "Custom hotkey round-trip");
@@ -115,11 +142,15 @@ internal static class Verification
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(image));
         using (var output = File.Create(screenshot)) encoder.Save(output);
-        window.Close();
+        window.ExitLauncher();
+        if (verifyTray) Check(!window.HasTrayIcon, "Explicit exit must dispose the tray icon");
     }
 
     private static void Check(bool valid, string scenario)
     {
         if (!valid) throw new InvalidOperationException(scenario);
     }
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static partial nint SendMessage(nint window, uint message, nint wParam, nint lParam);
 }
