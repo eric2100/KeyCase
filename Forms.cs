@@ -97,6 +97,7 @@ internal static class Forms
             "按 × 時縮到系統匣。關閉這項設定後，按 × 會結束程式。");
         var top = SettingsOption(window, "永遠置頂", previous.StayOnTop);
         var hide = SettingsOption(window, "啟動捷徑後最小化", previous.HideAfterLaunch);
+        var showFavorites = SettingsOption(window, "顯示 F1–F10 常用列", previous.ShowFavorites);
         var updatesSection = SettingsSection(panel, "更新");
         var updates = SettingsOption(updatesSection, "全自動靜默更新", previous.SilentUpdates,
             "下載並驗證新版後，KeyCase 會立即結束並重新啟動。");
@@ -104,7 +105,7 @@ internal static class Forms
         if (shown is not null) dialog.Loaded += (_, _) => shown(dialog);
         return dialog.ShowDialog() == true
             ? new Preferences(top.IsChecked == true, hide.IsChecked == true, currentHotkey, updates.IsChecked == true,
-                minimizeOnClose.IsChecked == true)
+                minimizeOnClose.IsChecked == true, showFavorites.IsChecked == true)
             : null;
     }
 

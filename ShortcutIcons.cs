@@ -26,7 +26,7 @@ internal sealed partial class ShortcutIcons
         var com = CoInitializeEx(0, 2);
         try
         {
-            var custom = LocalPath(shortcut.IconFile, shortcut.RelativeTo);
+            var custom = ShortcutTarget.ResolvePath(shortcut.IconFile, shortcut.RelativeTo);
             if (custom is not null && File.Exists(custom))
             {
                 var image = DecodeImage(custom);
@@ -35,7 +35,7 @@ internal sealed partial class ShortcutIcons
                 if (large != 0) return FromHandle(large);
             }
 
-            var path = LocalPath(shortcut.Target, shortcut.RelativeTo);
+            var path = ShortcutTarget.ResolvePath(shortcut.Target, shortcut.RelativeTo);
             if (path is not null && (Directory.Exists(path) || File.Exists(path)))
                 return ShellIcon(path, 0, 0);
             if (Uri.TryCreate(shortcut.Target, UriKind.Absolute, out var url) && url.Scheme is "http" or "https")
@@ -49,33 +49,6 @@ internal sealed partial class ShortcutIcons
         finally { if (com >= 0) CoUninitialize(); }
     }
 
-    private static string? LocalPath(string value, string relativeTo)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return null;
-        var path = Environment.ExpandEnvironmentVariables(value.Trim().Trim('"'));
-        if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.Contains("://", StringComparison.Ordinal)) return null;
-        if (Path.IsPathFullyQualified(path)) return path;
-        if (relativeTo.Length > 0 && !relativeTo.StartsWith(@"\\", StringComparison.Ordinal))
-        {
-            var local = Path.GetFullPath(path, relativeTo);
-            if (File.Exists(local) || Directory.Exists(local)) return local;
-        }
-        if (Path.GetFileName(path) != path) return null;
-        var names = Path.HasExtension(path) ? new[] { path } : new[] { path, path + ".exe" };
-        var directories = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries);
-        foreach (var directory in directories.Prepend(Environment.SystemDirectory))
-        {
-            var local = directory.Trim('"');
-            if (!Path.IsPathFullyQualified(local) || local.StartsWith(@"\\", StringComparison.Ordinal)) continue;
-            foreach (var name in names)
-            {
-                var candidate = Path.Combine(local, name);
-                if (File.Exists(candidate)) return candidate;
-            }
-        }
-        return null;
-    }
-
     private static ImageSource? DecodeImage(string path)
     {
         if (!new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".ico" }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
@@ -86,7 +59,7 @@ internal sealed partial class ShortcutIcons
             var image = new BitmapImage();
             image.BeginInit();
             image.StreamSource = input;
-            image.DecodePixelWidth = 32;
+            image.DecodePixelWidth = 48;
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.EndInit();
             image.Freeze();

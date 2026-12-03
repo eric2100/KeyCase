@@ -157,7 +157,10 @@ public partial class MainWindow : Window
         {
             var pageIndex = index;
             var pageNumber = (index + 1) % 10;
-            var pageName = library.Pages[index].Name;
+            var page = library.Pages[index];
+            var pageName = page.Name;
+            var generatedName = pageName == $"分頁 {pageNumber}";
+            var showName = !generatedName || page.Shortcuts.Count > 0;
             var tabLabel = new DockPanel();
             var key = new TextBlock
             {
@@ -167,9 +170,9 @@ public partial class MainWindow : Window
             };
             DockPanel.SetDock(key, Dock.Left);
             tabLabel.Children.Add(key);
-            tabLabel.Children.Add(new TextBlock
+            if (showName) tabLabel.Children.Add(new TextBlock
             {
-                Text = pageName == $"分頁 {pageNumber}" ? "分頁" : pageName,
+                Text = generatedName ? "分頁" : pageName,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
             var button = new Button
@@ -180,30 +183,35 @@ public partial class MainWindow : Window
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 FontSize = 12,
                 FontWeight = index == selected ? FontWeights.Bold : FontWeights.Normal,
-                ToolTip = pageName
+                ToolTip = showName ? pageName : "空白分頁"
             };
             if (index == selected)
             {
                 button.SetResourceReference(BackgroundProperty, "Accent");
                 button.SetResourceReference(ForegroundProperty, SystemParameters.HighContrast ? SystemColors.HighlightTextBrushKey : "Surface");
             }
-            AutomationProperties.SetName(button, $"分頁 {pageNumber}：{pageName}");
+            AutomationProperties.SetName(button, showName ? $"分頁 {pageNumber}：{pageName}" : $"分頁 {pageNumber}，空白");
             button.Click += (_, _) => SelectPage(pageIndex, true);
             Tabs.Children.Add(button);
         }
 
         Favorites.Children.Clear();
-        foreach (var slot in LibraryFile.Favorites)
-            Favorites.Children.Add(MakeSlot(slot, "F" + (slot - 58), library.Favorites, true));
+        var favoritesVisibility = library.Preferences.ShowFavorites ? Visibility.Visible : Visibility.Collapsed;
+        FavoritesLabel.Visibility = favoritesVisibility;
+        FavoritesPanel.Visibility = favoritesVisibility;
+        if (library.Preferences.ShowFavorites)
+            foreach (var slot in LibraryFile.Favorites)
+                Favorites.Children.Add(MakeSlot(slot, "F" + (slot - 58), library.Favorites, true));
 
         Slots.Children.Clear();
         var shortcuts = library.Pages[selected].Shortcuts;
         for (var index = 0; index < LibraryFile.Slots.Length; index++)
             Slots.Children.Add(MakeSlot(LibraryFile.Slots[index], KeyLabels[index].ToString(), shortcuts, false));
 
-        var count = library.Favorites.Values.Count(Matches) + shortcuts.Values.Count(Matches);
+        var count = (library.Preferences.ShowFavorites ? library.Favorites.Values.Count(Matches) : 0) + shortcuts.Values.Count(Matches);
+        var searchScope = library.Preferences.ShowFavorites ? "這個分頁和常用列" : "這個分頁";
         Status.Text = Search.Text.Trim().Length > 0
-            ? $"這個分頁和常用列有 {count} 筆符合"
+            ? $"{searchScope}有 {count} 筆符合"
             : shortcuts.Count == 0
                 ? "點空格或拖入檔案，即可新增捷徑。"
                 : "按 1–0 切換分頁。按格上的鍵啟動，按右鍵編輯。";
@@ -217,7 +225,7 @@ public partial class MainWindow : Window
         var candidate = new Button
         {
             Margin = new Thickness(2),
-            Padding = new Thickness(6, 4, 6, 4),
+            Padding = new Thickness(favorite ? 6 : 4, 4, favorite ? 6 : 4, 4),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
             AllowDrop = true,
@@ -230,14 +238,14 @@ public partial class MainWindow : Window
         var keyRow = new DockPanel { LastChildFill = false };
         var keycap = new Border
         {
-            Child = label, Padding = new Thickness(4, 0, 4, 0), CornerRadius = new CornerRadius(3),
+            Child = label, Padding = new Thickness(favorite ? 4 : 2, 0, favorite ? 4 : 2, 0), CornerRadius = new CornerRadius(3),
             VerticalAlignment = VerticalAlignment.Top
         };
         keycap.SetResourceReference(Border.BackgroundProperty, "KeyFill");
         keyRow.Children.Add(keycap);
         if (showItem)
         {
-            var size = favorite ? 20 : 26;
+            var size = favorite ? 24 : 36;
             var image = new Image { Width = size, Height = size, Stretch = System.Windows.Media.Stretch.Uniform };
             DockPanel.SetDock(image, Dock.Right);
             keyRow.Children.Add(image);
@@ -263,6 +271,16 @@ public partial class MainWindow : Window
         menu.Items.Add(edit);
         if (item is not null)
         {
+            if (ShortcutTarget.IsFileTarget(item.Target))
+            {
+                var explorer = new MenuItem { Header = "使用檔案總管開啟" };
+                explorer.Click += (_, _) =>
+                {
+                    try { ShortcutTarget.OpenInExplorer(item); }
+                    catch (Exception error) { ShowError("無法在檔案總管開啟這個捷徑。", error); }
+                };
+                menu.Items.Insert(0, explorer);
+            }
             var remove = new MenuItem { Header = "刪除捷徑" };
             remove.Click += (_, _) =>
             {

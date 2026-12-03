@@ -94,6 +94,18 @@ internal static partial class Verification
         Check(window.Title == $"KeyCase v{Product.Version}", "Application title shows the current version");
         Check(window.HeaderText.Text == "KeyCase", "Application heading");
         Check(window.Icon is not null, "Application icon");
+        static System.Windows.Controls.DockPanel TabLabel(UIElement item) =>
+            (System.Windows.Controls.DockPanel)((System.Windows.Controls.Button)item).Content;
+        Check(TabLabel(window.Tabs.Children[5]).Children.Count == 1 &&
+              TabLabel(window.Tabs.Children[0]).Children.Count == 2,
+            "Unused unnamed pages show their key; named pages show their name");
+        static bool HasExplorerOption(UIElement slot) =>
+            ((System.Windows.Controls.Button)slot).ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>()
+            .Any(item => Equals(item.Header, "使用檔案總管開啟"));
+        Check(HasExplorerOption(window.Slots.Children[0]) && HasExplorerOption(window.Slots.Children[3])
+            && !HasExplorerOption(window.Slots.Children[10]), "Explorer menu for file and folder targets");
+        Check(ShortcutTarget.ResolvePath("notepad.exe", "") is { } program && File.Exists(program),
+            "Resolve executable on Windows");
         Check(HotkeyChord.TryParse("Ctrl + Alt + Space", out var legacyHotkey) &&
               legacyHotkey == new HotkeyChord(ModifierKeys.Control | ModifierKeys.Alt, Key.Space), "Legacy hotkey");
         var defaultSetting = Library.Empty().Preferences.Hotkey;
@@ -130,8 +142,9 @@ internal static partial class Verification
             }
             catch (InvalidDataException) { }
         }
-        Check(System.Text.Json.JsonSerializer.Deserialize<Preferences>("{}")!.MinimizeOnClose,
-            "Legacy preferences default to tray on close");
+        var legacyPreferences = System.Text.Json.JsonSerializer.Deserialize<Preferences>("{}")!;
+        Check(legacyPreferences.MinimizeOnClose && legacyPreferences.ShowFavorites,
+            "Legacy preferences retain the tray and favorites defaults");
         Capture(window, screenshot);
         if (expectedSettings == "design")
         {
@@ -144,9 +157,17 @@ internal static partial class Verification
             window.Height = window.MinHeight;
             Capture(window, screenshot + ".compact.png");
             var withoutMinimize = Path.Combine(directory.FullName, "close.json");
-            LibraryFile.Save(withoutMinimize, imported with { Preferences = new Preferences(Hotkey: "停用", MinimizeOnClose: false) });
+            LibraryFile.Save(withoutMinimize, imported with
+            {
+                Preferences = new Preferences(Hotkey: "停用", MinimizeOnClose: false, ShowFavorites: false)
+            });
             var closable = new MainWindow(null, withoutMinimize);
             closable.Show();
+            Check(closable.FavoritesPanel.Visibility == Visibility.Collapsed &&
+                  closable.FavoritesLabel.Visibility == Visibility.Collapsed &&
+                  LibraryFile.Load(withoutMinimize).Favorites.Count == imported.Favorites.Count,
+                "Hiding favorites collapses the row and preserves the shortcuts");
+            Capture(closable, screenshot + ".no-favorites.png");
             closable.Close();
             Check(!closable.HasTrayIcon, "Closing with minimize-on-close off exits the launcher");
         }
