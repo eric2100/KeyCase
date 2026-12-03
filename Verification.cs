@@ -12,6 +12,14 @@ internal static class Verification
         var directory = Directory.CreateTempSubdirectory("KeyCase-smoke-");
         var legacy = Path.Combine(directory.FullName, "legacy.mld");
         var settings = Path.Combine(directory.FullName, "settings.json");
+        if (expectedSettings == "remote")
+            Task.Run(async () =>
+            {
+                var release = await Updates.CheckAsync(CancellationToken.None, new Version(0, 0, 0));
+                Check(release is not null && release.Version == Product.Version, "Published update version");
+                var staged = await Updates.DownloadAsync(release!, CancellationToken.None);
+                Updates.DeleteStaged(staged);
+            }).GetAwaiter().GetResult();
         if (expectedSettings == "portable")
         {
             settings = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath)!, "Data", "shortcuts.json");
@@ -61,6 +69,21 @@ internal static class Verification
         window.Show();
         Check(window.Title == "KeyCase", "Application title");
         Check(window.HeaderText.Text == "KeyCase", "Application heading");
+        Check(window.Icon is not null && window.VersionText.Text == $"v{Product.Version}", "Application icon and version");
+        using (var payload = System.Text.Json.JsonDocument.Parse("""
+            {"schema":1,"version":"99.1.0","win-x64":{"url":"https://github.com/eric2100/KeyCase-Updates/releases/download/v99.1.0/KeyCase-99.1.0-win-x64.exe","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1024}}
+            """))
+        {
+            var json = payload.RootElement.GetRawText();
+            Check(Updates.Parse(json, Product.Version)?.Version == new Version(99, 1, 0), "Update feed");
+            Check(Updates.Parse(json, new Version(99, 1, 0)) is null, "Skip equal version");
+            try
+            {
+                Updates.Parse(json.Replace("github.com", "example.com"), Product.Version);
+                throw new InvalidOperationException("Accepted an untrusted update URL.");
+            }
+            catch (InvalidDataException) { }
+        }
         window.UpdateLayout();
         var image = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         var capture = new DrawingVisual();

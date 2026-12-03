@@ -6,9 +6,15 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.1.3</Version>
+    <Version>0.1.4</Version>
+    <Product>KeyCase</Product>
+    <AssemblyTitle>KeyCase</AssemblyTitle>
+    <ApplicationIcon>Assets/KeyCase.ico</ApplicationIcon>
     <AssemblyName>KeyCase</AssemblyName>
     <RootNamespace>KeyCase</RootNamespace>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets/KeyCase.ico" />
+  </ItemGroup>
 </Project>

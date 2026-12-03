@@ -10,6 +10,9 @@ public partial class App : Application
 {
     private Mutex? instance;
 
+    internal static string InstanceName(string path) =>
+        @"Local\KeyCase-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -40,8 +43,30 @@ public partial class App : Application
             return;
         }
 
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(LibraryFile.Location.ToUpperInvariant())));
-        instance = new Mutex(initiallyOwned: true, @"Local\KeyCase-" + key, out var firstInstance);
+        if (e.Args is ["--install-update", var target, var pid, var ticks] &&
+            int.TryParse(pid, out var processId) && long.TryParse(ticks, out var startTicks))
+        {
+            try
+            {
+                Updates.Install(target, processId, startTicks);
+                Shutdown(0);
+            }
+            catch (Exception error)
+            {
+                var notice = Path.Combine(Path.GetDirectoryName(LibraryFile.LocationFor(target))!, "update-error.txt");
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(notice)!);
+                    File.WriteAllText(notice, error.Message);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                Shutdown(1);
+            }
+            return;
+        }
+
+        instance = new Mutex(initiallyOwned: true, InstanceName(LibraryFile.Location), out var firstInstance);
         if (!firstInstance)
         {
             instance.Dispose();
@@ -50,6 +75,7 @@ public partial class App : Application
             Shutdown();
             return;
         }
+        Updates.Cleanup();
         new MainWindow(e.Args.FirstOrDefault()).Show();
     }
 

@@ -68,9 +68,15 @@ internal static class Forms
         var hide = new CheckBox { Content = "啟動捷徑後最小化", IsChecked = previous.HideAfterLaunch, Margin = new Thickness(0, 8, 0, 0) };
         panel.Children.Add(top);
         panel.Children.Add(hide);
+        var updates = new CheckBox
+        {
+            Content = "關閉 KeyCase 時自動安裝更新", IsChecked = previous.SilentUpdates,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        panel.Children.Add(updates);
         Actions(dialog, panel, () => true);
         return dialog.ShowDialog() == true
-            ? new Preferences(top.IsChecked == true, hide.IsChecked == true, (string)hotkey.SelectedItem)
+            ? new Preferences(top.IsChecked == true, hide.IsChecked == true, (string)hotkey.SelectedItem, updates.IsChecked == true)
             : null;
     }
 

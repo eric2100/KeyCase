@@ -18,6 +18,10 @@ public partial class MainWindow : Window
     private int selected;
     private GlobalHotkey? hotkey;
     private bool canSave = true;
+    private readonly CancellationTokenSource updateLifetime = new();
+    private bool checkingUpdate;
+    private bool manuallyRequestedUpdate;
+    private string? stagedUpdate;
 
     public MainWindow() : this(null) { }
 
@@ -26,6 +30,7 @@ public partial class MainWindow : Window
         path = libraryPath ?? LibraryFile.Location;
         library = Library.Empty();
         InitializeComponent();
+        VersionText.Text = $"v{Product.Version}";
         try
         {
             library = LibraryFile.Load(path);
@@ -38,6 +43,9 @@ public partial class MainWindow : Window
         Topmost = library.Preferences.StayOnTop;
         Render();
         if (openPath is not null) Loaded += (_, _) => ImportPath(openPath);
+        Loaded += (_, _) => ShowUpdateNotice();
+        if (library.Preferences.SilentUpdates)
+            Loaded += async (_, _) => await CheckUpdate(null);
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -49,8 +57,22 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        updateLifetime.Cancel();
         hotkey?.Dispose();
         base.OnClosed(e);
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.Cancel || stagedUpdate is null) return;
+        try { Updates.QueueInstall(stagedUpdate); }
+        catch (Exception error)
+        {
+            ShowError("無法啟動更新。可從「關於」再試一次。", error);
+            Updates.DeleteStaged(stagedUpdate);
+        }
+        stagedUpdate = null;
     }
 
     private void ShowLauncher()
@@ -292,10 +314,82 @@ public partial class MainWindow : Window
 
     private void OpenSettings(object sender, RoutedEventArgs e)
     {
+        var wasAutomatic = library.Preferences.SilentUpdates;
         var next = Forms.Settings(this, library.Preferences);
         if (next is null || !Commit(library with { Preferences = next })) return;
         Topmost = next.StayOnTop;
         if (hotkey?.Set(next.Hotkey) == false) Status.Text = "這組快速鍵已被占用，請到設定更換。";
+        if (!next.SilentUpdates && !manuallyRequestedUpdate && stagedUpdate is not null)
+        {
+            Updates.DeleteStaged(stagedUpdate);
+            stagedUpdate = null;
+        }
+        if (!wasAutomatic && next.SilentUpdates) _ = CheckUpdate(null);
+    }
+
+    private void OpenAbout(object sender, RoutedEventArgs e) => Product.About(this, CheckUpdate).ShowDialog();
+
+    private async Task CheckUpdate(Window? dialog)
+    {
+        if (checkingUpdate)
+        {
+            if (dialog is not null) MessageBox.Show(dialog, "正在檢查或下載更新。", "KeyCase");
+            return;
+        }
+        if (stagedUpdate is not null)
+        {
+            if (dialog is not null) MessageBox.Show(dialog, "更新已下載，關閉 KeyCase 後會安裝。", "KeyCase");
+            return;
+        }
+
+        checkingUpdate = true;
+        try
+        {
+            var release = await Updates.CheckAsync(updateLifetime.Token);
+            if (release is null)
+            {
+                if (dialog?.IsVisible == true) MessageBox.Show(dialog, $"目前已是最新版（{Product.Version}）。", "KeyCase");
+                return;
+            }
+            if (dialog is not null &&
+                (!dialog.IsVisible || MessageBox.Show(dialog,
+                    $"有新版本 {release.Version}。要現在下載，並在關閉 KeyCase 後安裝嗎？", "KeyCase",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes))
+                return;
+
+            var path = await Updates.DownloadAsync(release, updateLifetime.Token);
+            if (updateLifetime.IsCancellationRequested || (dialog is null && !library.Preferences.SilentUpdates))
+            {
+                Updates.DeleteStaged(path);
+                return;
+            }
+            stagedUpdate = path;
+            manuallyRequestedUpdate = dialog is not null;
+            Status.Text = $"已下載 {release.Version}，關閉 KeyCase 後更新。";
+            if (dialog?.IsVisible == true) MessageBox.Show(dialog, Status.Text, "KeyCase");
+        }
+        catch (OperationCanceledException) when (updateLifetime.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            if (dialog?.IsVisible == true)
+                MessageBox.Show(dialog, $"無法完成線上更新。\n\n{error.Message}", "KeyCase",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            else if (IsVisible) Status.Text = "自動更新暫時無法使用，可從「關於」重試。";
+        }
+        finally { checkingUpdate = false; }
+    }
+
+    private void ShowUpdateNotice()
+    {
+        var notice = Path.Combine(Path.GetDirectoryName(path)!, "update-error.txt");
+        try
+        {
+            if (!File.Exists(notice)) return;
+            Status.Text = $"上次更新未完成：{File.ReadAllText(notice)}";
+            File.Delete(notice);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private void Import(object sender, RoutedEventArgs e)

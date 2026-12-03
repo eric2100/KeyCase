@@ -12,7 +12,8 @@ internal sealed record Shortcut(string Name, string Target, string Arguments = "
 
 internal sealed record Page(string Name, Dictionary<int, Shortcut> Shortcuts);
 
-internal sealed record Preferences(bool StayOnTop = false, bool HideAfterLaunch = false, string Hotkey = "Ctrl + Alt + Space");
+internal sealed record Preferences(bool StayOnTop = false, bool HideAfterLaunch = false, string Hotkey = "Ctrl + Alt + Space",
+    bool SilentUpdates = false);
 
 internal sealed record Library(List<Page> Pages, Dictionary<int, Shortcut> Favorites, Preferences Preferences)
 {
@@ -25,21 +26,19 @@ internal static class LibraryFile
     internal static readonly int[] Slots = [.. Enumerable.Range(16, 10), .. Enumerable.Range(30, 10), .. Enumerable.Range(44, 10)];
     internal static readonly int[] Favorites = [.. Enumerable.Range(59, 10)];
 
-    public static string Location
+    public static string Location => LocationFor(Environment.ProcessPath!);
+
+    internal static string LocationFor(string executable)
     {
-        get
-        {
-            var appFolder = Path.GetDirectoryName(Environment.ProcessPath)!;
-            if (File.Exists(Path.Combine(appFolder, "portable.flag")))
-                return Path.Combine(appFolder, "shortcuts.json");
+        var appFolder = Path.GetDirectoryName(executable)!;
+        if (File.Exists(Path.Combine(appFolder, "portable.flag")))
+            return Path.Combine(appFolder, "shortcuts.json");
 
-            if (string.Equals(Path.GetFileName(Environment.ProcessPath), "KeyCase.Portable.exe",
-                StringComparison.OrdinalIgnoreCase))
-                return Path.Combine(appFolder, "Data", "shortcuts.json");
+        if (string.Equals(Path.GetFileName(executable), "KeyCase.Portable.exe", StringComparison.OrdinalIgnoreCase))
+            return Path.Combine(appFolder, "Data", "shortcuts.json");
 
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "KeyCase", "shortcuts.json");
-        }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "KeyCase", "shortcuts.json");
     }
 
     public static Library Load(string path)
