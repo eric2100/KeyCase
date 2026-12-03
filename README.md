@@ -37,7 +37,7 @@ KeyCase 是重新實作的 Windows 快捷啟動器。它延續 MaxLauncher 的�
 
 ## 從 MaxLauncher 搬過來
 
-在 KeyCase按「匯入舊設定」，選擇 MaxLauncher 1.31 的 `.mld` 或 `favorites.cfg`。匯入 `.mld` 會取代 KeyCase的分頁和捷徑。匯入 `favorites.cfg` 會取代 KeyCase的常用列。兩種匯入都會先請你確認，原檔不會被改寫。
+在 KeyCase 按「載入選單」，選擇 MaxLauncher 1.31 的 `.mld` 或 `favorites.cfg`。載入 `.mld` 會取代 KeyCase 的分頁和捷徑。載入 `favorites.cfg` 會取代常用列。兩種檔案都會在取代前提示確認，原檔不會被改寫。
 
 舊檔內的格位、捷徑目標、參數、工作資料夾、視窗狀態、管理員權限與群組會移入。匯入的相對路徑以匯入檔所在資料夾為基準，搬自其他位置的相對路徑可能需要在匯入後重設。進階視窗位置會保留為匯入資料，目前尚未套用。舊主題與視窗外觀設定需在新版重新設定。鍵帽目前顯示美式 QWERTY 標示。
 

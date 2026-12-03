@@ -93,6 +93,7 @@ internal static partial class Verification
         }
         Check(window.Title == $"KeyCase v{Product.Version}", "Application title shows the current version");
         Check(window.HeaderText.Text == "KeyCase", "Application heading");
+        Check(Equals(window.LoadMenuButton.Content, "載入選單"), "Load menu label");
         Check(window.Icon is not null, "Application icon");
         static System.Windows.Controls.DockPanel TabLabel(UIElement item) =>
             (System.Windows.Controls.DockPanel)((System.Windows.Controls.Button)item).Content;
