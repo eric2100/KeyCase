@@ -172,6 +172,17 @@ internal static partial class Verification
             closable.Close();
             Check(!closable.HasTrayIcon, "Closing with minimize-on-close off exits the launcher");
         }
+        if (expectedSettings == "hidden-startup")
+        {
+            var hiddenSettings = Path.Combine(directory.FullName, "hidden.json");
+            LibraryFile.Save(hiddenSettings, imported with { Preferences = new Preferences(Hotkey: "停用", SilentUpdates: true) });
+            var hidden = new MainWindow(null, hiddenSettings);
+            _ = new WindowInteropHelper(hidden).EnsureHandle();
+            hidden.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() => { }));
+            var scheduled = hidden.ChecksForUpdatesInBackground && hidden.HasTrayIcon && !hidden.IsVisible;
+            hidden.ExitLauncher();
+            Check(scheduled, "A tray-only startup must schedule automatic updates without showing the window");
+        }
         window.ExitLauncher();
         if (verifyTray) Check(!window.HasTrayIcon, "Explicit exit must dispose the tray icon");
     }

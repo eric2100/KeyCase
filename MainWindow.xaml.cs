@@ -51,8 +51,6 @@ public partial class MainWindow : Window
         Topmost = library.Preferences.StayOnTop;
         Render();
         if (openPath is not null) Loaded += (_, _) => ImportPath(openPath);
-        Loaded += (_, _) => ShowUpdateNotice();
-        Loaded += (_, _) => RefreshUpdateSchedule();
         updateTimer.Tick += async (_, _) => await AutomaticUpdateTick();
     }
 
@@ -61,8 +59,15 @@ public partial class MainWindow : Window
         base.OnSourceInitialized(e);
         tray = new TrayIcon(ShowLauncher, ToggleLauncher, InstallReadyUpdate, ExitLauncher,
             () => IsVisible && WindowState != WindowState.Minimized, () => stagedUpdate is not null);
-        hotkey = new GlobalHotkey((HwndSource)PresentationSource.FromVisual(this), ToggleLauncher);
+        var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+        hotkey = new GlobalHotkey(source, ToggleLauncher);
         if (!hotkey.Set(library.Preferences.Hotkey)) Status.Text = "喚出 KeyCase 的熱鍵無法註冊，可到設定更換。";
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (updateLifetime.IsCancellationRequested) return;
+            ShowUpdateNotice();
+            RefreshUpdateSchedule();
+        }));
     }
 
     protected override void OnClosed(EventArgs e)
@@ -111,6 +116,7 @@ public partial class MainWindow : Window
     }
 
     internal bool HasTrayIcon => tray?.IsVisible == true;
+    internal bool ChecksForUpdatesInBackground => updateTimer.IsEnabled;
 
     internal void ExitLauncher()
     {

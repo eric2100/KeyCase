@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
 
 namespace KeyCase;
 
@@ -98,8 +99,8 @@ public partial class App : Application
             window.ShowActivated = false;
             if (e.Args[1] == "minimized") window.WindowState = WindowState.Minimized;
         }
-        window.Show();
-        if (resume && e.Args[1] == "hidden") window.Hide();
+        if (resume && e.Args[1] == "hidden") _ = new WindowInteropHelper(window).EnsureHandle();
+        else window.Show();
     }
 
     protected override void OnExit(ExitEventArgs e)
