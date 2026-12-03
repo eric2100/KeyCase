@@ -15,13 +15,17 @@ internal sealed record Page(string Name, Dictionary<int, Shortcut> Shortcuts);
 internal sealed record Preferences(bool StayOnTop = false, bool HideAfterLaunch = false, string Hotkey = HotkeyChord.Default,
     bool SilentUpdates = false, bool MinimizeOnClose = true, bool ShowFavorites = true);
 
-internal sealed record Library(List<Page> Pages, Dictionary<int, Shortcut> Favorites, Preferences Preferences)
+internal sealed record Library(List<Page> Pages, Dictionary<int, Shortcut> Favorites, Preferences Preferences,
+    string? MenuPath = null, bool MenuDirty = false)
 {
     public static Library Empty() => new([new Page("常用", [])], [], new Preferences());
 }
 
 internal static class LibraryFile
 {
+    internal const string MenuExtension = ".keycase";
+    private const int MenuVersion = 1;
+    private sealed record MenuDocument(int FormatVersion, List<Page> Pages, Dictionary<int, Shortcut> Favorites);
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     internal static readonly int[] Slots = [.. Enumerable.Range(16, 10), .. Enumerable.Range(30, 10), .. Enumerable.Range(44, 10)];
     internal static readonly int[] Favorites = [.. Enumerable.Range(59, 10)];
@@ -46,9 +50,7 @@ internal static class LibraryFile
         if (!File.Exists(path)) return Library.Empty();
         using var input = File.OpenRead(path);
         var library = JsonSerializer.Deserialize<Library>(input, Json);
-        if (library?.Pages is not { Count: >= 1 and <= 10 } || library.Favorites is null || library.Preferences is null
-            || library.Pages.Any(page => page is null || page.Name is null || !ValidSlots(page.Shortcuts, Slots))
-            || !ValidSlots(library.Favorites, Favorites))
+        if (library?.Preferences is null || !ValidMenu(library.Pages, library.Favorites))
             throw new InvalidDataException("捷徑設定的格式有誤。");
 
         return library;
@@ -57,7 +59,35 @@ internal static class LibraryFile
     private static bool ValidSlots(Dictionary<int, Shortcut>? entries, int[] slots) =>
         entries is not null && entries.All(entry => slots.Contains(entry.Key) && entry.Value is { Name: not null, Target: not null });
 
-    public static void Save(string path, Library library)
+    private static bool ValidMenu(List<Page>? pages, Dictionary<int, Shortcut>? favorites) =>
+        pages is { Count: >= 1 and <= 10 } &&
+        pages.All(page => page is { Name: not null } && ValidSlots(page.Shortcuts, Slots)) &&
+        ValidSlots(favorites, Favorites);
+
+    internal static bool IsMenuPath(string path) =>
+        Path.GetExtension(path).Equals(MenuExtension, StringComparison.OrdinalIgnoreCase);
+
+    internal static Library LoadMenu(string path, Library current)
+    {
+        using var input = File.OpenRead(path);
+        var menu = JsonSerializer.Deserialize<MenuDocument>(input, Json);
+        if (menu?.FormatVersion != MenuVersion || !ValidMenu(menu.Pages, menu.Favorites))
+            throw new InvalidDataException("這個選單檔的格式或版本無法辨識。");
+        return current with
+        {
+            Pages = menu.Pages, Favorites = menu.Favorites, MenuPath = Path.GetFullPath(path), MenuDirty = false
+        };
+    }
+
+    internal static void SaveMenu(string path, Library library)
+    {
+        if (!IsMenuPath(path)) throw new InvalidDataException("請使用 .keycase 副檔名儲存選單。");
+        SaveFile(Path.GetFullPath(path), new MenuDocument(MenuVersion, library.Pages, library.Favorites));
+    }
+
+    public static void Save(string path, Library library) => SaveFile(path, library);
+
+    private static void SaveFile<T>(string path, T content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -65,7 +95,7 @@ internal static class LibraryFile
         {
             using (var stream = File.Create(temp))
             {
-                JsonSerializer.Serialize(stream, library, Json);
+                JsonSerializer.Serialize(stream, content, Json);
                 stream.Flush(flushToDisk: true);
             }
             if (File.Exists(path))

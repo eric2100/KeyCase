@@ -59,6 +59,20 @@ internal static partial class Verification
         var verifyTray = expectedSettings == "tray";
         const string trayTestChord = "Ctrl + Alt + Shift + F9";
         imported = imported with { Preferences = new Preferences(Hotkey: verifyTray ? trayTestChord : "停用") };
+        var menu = Path.Combine(directory.FullName, "工作選單.keycase");
+        var copy = Path.Combine(directory.FullName, "選單副本.keycase");
+        LibraryFile.SaveMenu(menu, imported);
+        var differentPreferences = Library.Empty() with { Preferences = new Preferences(Hotkey: "Ctrl + F10") };
+        var loaded = LibraryFile.LoadMenu(menu, differentPreferences);
+        Check(loaded.Pages[0].Name == "工作" && loaded.MenuPath == menu && loaded.Favorites.Count == 2 &&
+              loaded.Preferences == differentPreferences.Preferences && !loaded.MenuDirty, "Saved menu round trip");
+        var originalMenu = File.ReadAllText(menu);
+        LibraryFile.SaveMenu(copy, loaded with { Pages = [loaded.Pages[0] with { Name = "選單副本" }] });
+        Check(LibraryFile.LoadMenu(copy, differentPreferences).Pages[0].Name == "選單副本" &&
+              File.ReadAllText(menu) == originalMenu && !originalMenu.Contains("\"Preferences\"", StringComparison.Ordinal),
+              "Save As creates a separate menu without profile preferences");
+        if (expectedSettings == "design")
+            imported = imported with { MenuPath = menu, MenuDirty = true };
         LibraryFile.Save(settings, imported);
         LibraryFile.Save(settings, imported);
         Check(File.Exists(settings + ".bak") && LibraryFile.Load(settings).Favorites.Count == 2, "儲存、重讀與備份");
@@ -93,7 +107,9 @@ internal static partial class Verification
         }
         Check(window.Title == $"KeyCase v{Product.Version}", "Application title shows the current version");
         Check(window.HeaderText.Text == "KeyCase", "Application heading");
-        Check(Equals(window.LoadMenuButton.Content, "載入選單"), "Load menu label");
+        var fileActions = window.MenuFilesButton.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>().ToArray();
+        Check(fileActions.Select(item => item.Header).SequenceEqual(new[] { "載入選單", "儲存選單", "另存選單" }),
+            "Toolbar groups all menu commands");
         Check(window.Icon is not null, "Application icon");
         static System.Windows.Controls.DockPanel TabLabel(UIElement item) =>
             (System.Windows.Controls.DockPanel)((System.Windows.Controls.Button)item).Content;
@@ -149,6 +165,15 @@ internal static partial class Verification
         Capture(window, screenshot);
         if (expectedSettings == "design")
         {
+            Check(window.MenuFileText.Text.EndsWith("（未儲存）", StringComparison.Ordinal), "Show unsaved menu state");
+            window.MenuFilesButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            var menuPopup = window.MenuFilesButton.ContextMenu;
+            Check(menuPopup.IsOpen, "Open toolbar menu");
+            CaptureElement(menuPopup, screenshot + ".menu.png");
+            menuPopup.IsOpen = false;
+            fileActions[1].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+            Check(!LibraryFile.Load(settings).MenuDirty && window.MenuFileText.Text == "工作選單.keycase" &&
+                  File.Exists(menu + ".bak"), "Save command writes the current file and clears its pending state");
             Forms.Settings(window, new Preferences(), dialog =>
             {
                 Capture(dialog, screenshot + ".settings.png");
@@ -188,16 +213,18 @@ internal static partial class Verification
     }
 
     private static void Capture(Window window, string screenshot)
+        => CaptureElement((FrameworkElement)window.Content, screenshot);
+
+    private static void CaptureElement(FrameworkElement content, string screenshot)
     {
-        window.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => { }));
-        window.UpdateLayout();
-        var content = (FrameworkElement)window.Content;
+        content.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => { }));
+        content.UpdateLayout();
         var image = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         var capture = new DrawingVisual();
         using (var drawing = capture.RenderOpen())
         {
             var bounds = new Rect(0, 0, content.ActualWidth, content.ActualHeight);
-            drawing.DrawRectangle(window.Background, null, bounds);
+            drawing.DrawRectangle((Brush)Application.Current.FindResource("Canvas"), null, bounds);
             drawing.DrawRectangle(new VisualBrush(content) { Stretch = Stretch.None }, null, bounds);
         }
         image.Render(capture);

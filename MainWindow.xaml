@@ -19,8 +19,23 @@
                         Click="OpenAbout" Margin="6,0,0,0"/>
                 <Button DockPanel.Dock="Right" Style="{StaticResource ToolbarAction}" Content="設定"
                         Click="OpenSettings" Margin="6,0,0,0"/>
-                <Button x:Name="LoadMenuButton" DockPanel.Dock="Right" Style="{StaticResource ToolbarAction}" Content="載入選單"
-                        Click="Import" Margin="9,0,0,0" ToolTip="載入 MaxLauncher 的 .mld 或 favorites.cfg"/>
+                <Button x:Name="MenuFilesButton" DockPanel.Dock="Right" Style="{StaticResource ToolbarAction}"
+                        Click="OpenMenuFiles" Margin="9,0,0,0" AutomationProperties.Name="選單檔案操作">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="選單"/>
+                        <Path Data="M 1,2 L 5,6 L 9,2" Stroke="{DynamicResource ToolbarInk}"
+                              StrokeThickness="1.2" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <Button.ContextMenu>
+                        <ContextMenu Placement="Bottom" MinWidth="224" Padding="4"
+                                     Background="{DynamicResource Surface}" Foreground="{DynamicResource Ink}"
+                                     BorderBrush="{DynamicResource Line}">
+                            <MenuItem Header="載入選單" InputGestureText="Ctrl+O" Click="OpenMenuFile"/>
+                            <MenuItem Header="儲存選單" InputGestureText="Ctrl+S" Click="SaveCurrentMenu"/>
+                            <MenuItem Header="另存選單" InputGestureText="Ctrl+Shift+S" Click="SaveMenuCopy"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
 
                 <Grid DockPanel.Dock="Right" Width="196">
                     <TextBox x:Name="Search" TextChanged="SearchChanged" Padding="10,5,55,5"
@@ -76,6 +91,8 @@
 
             <DockPanel Grid.Row="4" Margin="0,6,0,0">
                 <TextBlock x:Name="HotkeyText" DockPanel.Dock="Right" Margin="0,0,12,0" Foreground="{DynamicResource Muted}"/>
+                <TextBlock x:Name="MenuFileText" DockPanel.Dock="Right" MaxWidth="185" Margin="0,0,12,0"
+                           Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="Status" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis"
                            AutomationProperties.LiveSetting="Polite"/>
             </DockPanel>

@@ -50,7 +50,7 @@ public partial class MainWindow : Window
         }
         Topmost = library.Preferences.StayOnTop;
         Render();
-        if (openPath is not null) Loaded += (_, _) => ImportPath(openPath);
+        if (openPath is not null) Loaded += (_, _) => LoadMenuPath(openPath);
         updateTimer.Tick += async (_, _) => await AutomaticUpdateTick();
     }
 
@@ -155,7 +155,13 @@ public partial class MainWindow : Window
 
     private void Render()
     {
-        if (Tabs is null || Slots is null || Favorites is null) return;
+        if (Tabs is null || Slots is null || Favorites is null || MenuFileText is null) return;
+        MenuFileText.Text = library.MenuPath is null
+            ? "未命名選單"
+            : Path.GetFileName(library.MenuPath) + (library.MenuDirty ? "（未儲存）" : "");
+        MenuFileText.ToolTip = library.MenuPath is null
+            ? "選「儲存選單」即可建立選單檔。"
+            : library.MenuPath;
         HotkeyText.Text = library.Preferences.Hotkey == HotkeyChord.Disabled
             ? "" : HotkeyChord.Display(library.Preferences.Hotkey);
         Tabs.Children.Clear();
@@ -331,6 +337,20 @@ public partial class MainWindow : Window
 
     private void HandleKey(object sender, KeyEventArgs e)
     {
+        var modifiers = Keyboard.Modifiers;
+        if (!e.IsRepeat && modifiers == ModifierKeys.Control && e.Key == Key.O)
+        {
+            e.Handled = true;
+            ChooseMenuFile();
+            return;
+        }
+        if (!e.IsRepeat && (modifiers == ModifierKeys.Control ||
+            modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) && e.Key == Key.S)
+        {
+            e.Handled = true;
+            SaveMenu(modifiers.HasFlag(ModifierKeys.Shift));
+            return;
+        }
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
         {
             Search.Focus();
@@ -549,29 +569,79 @@ public partial class MainWindow : Window
         catch (UnauthorizedAccessException) { }
     }
 
-    private void Import(object sender, RoutedEventArgs e)
+    private void OpenMenuFiles(object sender, RoutedEventArgs e)
     {
-        var picker = new OpenFileDialog { Filter = "MaxLauncher 設定 (*.mld;favorites.cfg)|*.mld;favorites.cfg|所有檔案 (*.*)|*.*" };
-        if (picker.ShowDialog(this) == true) ImportPath(picker.FileName);
+        MenuFilesButton.ContextMenu.PlacementTarget = MenuFilesButton;
+        MenuFilesButton.ContextMenu.IsOpen = true;
     }
 
-    private void ImportPath(string importPath)
+    private void OpenMenuFile(object sender, RoutedEventArgs e) => ChooseMenuFile();
+
+    private void SaveCurrentMenu(object sender, RoutedEventArgs e) => SaveMenu(saveAs: false);
+
+    private void SaveMenuCopy(object sender, RoutedEventArgs e) => SaveMenu(saveAs: true);
+
+    private void ChooseMenuFile()
+    {
+        var picker = new OpenFileDialog
+        {
+            Title = "載入選單",
+            Filter = "選單檔 (*.keycase;*.mld;favorites.cfg)|*.keycase;*.mld;favorites.cfg|所有檔案 (*.*)|*.*"
+        };
+        if (picker.ShowDialog(this) == true) LoadMenuPath(picker.FileName);
+    }
+
+    private void LoadMenuPath(string menuPath)
     {
         try
         {
-            var next = LibraryFile.Import(importPath, library);
-            var favorites = !ReferenceEquals(next.Favorites, library.Favorites);
-            var target = favorites ? "常用列" : "分頁和捷徑";
-            if (Confirm($"匯入「{Path.GetFileName(importPath)}」會取代 KeyCase目前的{target}。要繼續嗎？") && Commit(next))
-                Status.Text = $"已匯入{target}。";
+            var keyCaseFile = LibraryFile.IsMenuPath(menuPath);
+            var next = keyCaseFile ? LibraryFile.LoadMenu(menuPath, library) : LibraryFile.Import(menuPath, library);
+            var favoritesOnly = !keyCaseFile && !ReferenceEquals(next.Favorites, library.Favorites);
+            var contents = favoritesOnly ? "常用列" : keyCaseFile ? "分頁和常用捷徑" : "分頁和捷徑";
+            var unsaved = library.MenuDirty && library.MenuPath is not null ? "目前的變更尚未儲存到選單檔。\n\n" : "";
+            if (!Confirm($"{unsaved}載入「{Path.GetFileName(menuPath)}」會取代目前的{contents}。要繼續嗎？")) return;
+            if (!keyCaseFile && !favoritesOnly) next = next with { MenuPath = null };
+            if (Commit(next, useSavedMenu: keyCaseFile)) Status.Text = $"已載入「{Path.GetFileName(menuPath)}」。";
         }
         catch (Exception error)
         {
-            ShowError("無法匯入這個設定檔。", error);
+            ShowError("無法載入這個選單檔。", error);
         }
     }
 
-    private bool Commit(Library next)
+    private void SaveMenu(bool saveAs)
+    {
+        var target = library.MenuPath;
+        if (saveAs || target is null)
+        {
+            var picker = new SaveFileDialog
+            {
+                Title = saveAs ? "另存選單" : "儲存選單",
+                Filter = "KeyCase 選單 (*.keycase)|*.keycase",
+                DefaultExt = LibraryFile.MenuExtension,
+                AddExtension = true,
+                FileName = Path.GetFileNameWithoutExtension(target) ?? "我的選單"
+            };
+            if (picker.ShowDialog(this) != true) return;
+            target = picker.FileName;
+        }
+
+        try
+        {
+            LibraryFile.SaveMenu(target, library);
+            if (Commit(library with { MenuPath = target, MenuDirty = false }, useSavedMenu: true))
+                Status.Text = $"已儲存「{Path.GetFileName(target)}」。";
+            else
+                Status.Text = "選單檔已儲存，無法記住目前的選單位置。";
+        }
+        catch (Exception error)
+        {
+            ShowError("無法儲存選單。請確認選單檔可寫入。", error);
+        }
+    }
+
+    private bool Commit(Library next, bool useSavedMenu = false)
     {
         if (!canSave)
         {
@@ -580,6 +650,9 @@ public partial class MainWindow : Window
         }
         try
         {
+            if (!useSavedMenu && (!ReferenceEquals(library.Pages, next.Pages) ||
+                !ReferenceEquals(library.Favorites, next.Favorites)))
+                next = next with { MenuDirty = true };
             LibraryFile.Save(path, next);
             library = next;
             selected = Math.Min(selected, library.Pages.Count - 1);
@@ -605,9 +678,10 @@ public partial class MainWindow : Window
             try
             {
                 var target = Resolve(shortcut.Target, shortcut.RelativeTo);
-                if (target.EndsWith(".mld", StringComparison.OrdinalIgnoreCase))
+                if (ShortcutTarget.IsFileTarget(target) &&
+                    (target.EndsWith(".mld", StringComparison.OrdinalIgnoreCase) || LibraryFile.IsMenuPath(target)))
                 {
-                    ImportPath(target);
+                    LoadMenuPath(target);
                     continue;
                 }
                 var start = new ProcessStartInfo(target, shortcut.Arguments)
