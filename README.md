@@ -2,6 +2,12 @@
 
 KeyCase 是重新實作的 Windows 快捷啟動器。它延續 MaxLauncher 的鍵盤格操作，用 C#、.NET 11 和 WPF 從頭編寫，介面使用臺灣繁體中文。
 
+## 介面預覽
+
+![KeyCase 主畫面，顯示 F1–F10 常用列、五個分頁，以及含 Chrome、Firefox、7-Zip、LibreOffice 和 VS Code 的鍵盤格](docs/images/keycase-screenshot.png)
+
+畫面使用常見免費軟體的示範選單，包含 Chrome、Firefox、Edge、LibreOffice、VS Code、7-Zip、Everything、Notepad++ 和 PowerToys。
+
 ## 開始使用
 
 1. 解壓縮後，一般版開啟 `KeyCase.exe`，可攜版開啟 `KeyCase.Portable.exe`。兩版都內附 .NET。
