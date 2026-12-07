@@ -12,6 +12,11 @@ internal sealed record UpdateRelease(Version Version, Uri Download, byte[] Hash,
 internal static class Updates
 {
     private const string Repository = "eric2100/KeyCase-Updates";
+#if KEYCASE_SHARED_RUNTIME
+    private const bool SharedRuntime = true;
+#else
+    private const bool SharedRuntime = false;
+#endif
     private const long MaximumSize = 180_000_000;
     private static readonly Uri Feed = new($"https://raw.githubusercontent.com/{Repository}/main/update.json");
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(2) };
@@ -22,10 +27,10 @@ internal static class Updates
         using var response = await Client.GetAsync(Feed, HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();
         await response.Content.LoadIntoBufferAsync(8192, token);
-        return Parse(await response.Content.ReadAsStringAsync(token), current ?? Product.Version);
+        return Parse(await response.Content.ReadAsStringAsync(token), current ?? Product.Version, SharedRuntime);
     }
 
-    internal static UpdateRelease? Parse(string json, Version current)
+    internal static UpdateRelease? Parse(string json, Version current, bool sharedRuntime = false)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
@@ -34,8 +39,14 @@ internal static class Updates
             version.Build < 0 || version.Revision >= 0)
             throw new InvalidDataException("更新資訊格式無法辨識。");
 
-        var asset = root.GetProperty("win-x64");
-        var expected = $"https://github.com/{Repository}/releases/download/v{version}/KeyCase-{version}-win-x64.exe";
+        if (version <= current) return null;
+        var kind = sharedRuntime ? "win-x64-shared" : "win-x64";
+        if (!root.TryGetProperty(kind, out var asset))
+        {
+            if (sharedRuntime) return null;
+            throw new InvalidDataException("更新資訊缺少適用的版本。");
+        }
+        var expected = $"https://github.com/{Repository}/releases/download/v{version}/KeyCase-{version}-{kind}.exe";
         if (!string.Equals(asset.GetProperty("url").GetString(), expected, StringComparison.Ordinal))
             throw new InvalidDataException("更新檔來源有誤。");
 
@@ -44,7 +55,7 @@ internal static class Updates
         if (hash.Length != 32 || size is <= 0 or > MaximumSize)
             throw new InvalidDataException("更新檔資訊有誤。");
 
-        return version > current ? new UpdateRelease(version, new Uri(expected), hash, size) : null;
+        return new UpdateRelease(version, new Uri(expected), hash, size);
     }
 
     public static async Task<string> DownloadAsync(UpdateRelease release, CancellationToken token)

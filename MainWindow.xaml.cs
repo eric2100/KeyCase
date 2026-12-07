@@ -53,7 +53,8 @@ public partial class MainWindow : Window
             Loaded += (_, _) => ShowError("無法讀取捷徑設定。請檢查設定檔或用備份還原後再開啟 KeyCase。", error);
         }
         Topmost = library.Preferences.StayOnTop;
-        Render();
+        IsVisibleChanged += (_, _) => UpdateLayoutVisibility();
+        StateChanged += (_, _) => UpdateLayoutVisibility();
         if (openPath is not null) Loaded += (_, _) => LoadMenuPath(openPath);
         updateTimer.Tick += async (_, _) => await AutomaticUpdateTick();
         tabHoverTimer.Tick += (_, _) =>
@@ -67,9 +68,9 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        tray = new TrayIcon(ShowLauncher, ToggleLauncher, InstallReadyUpdate, ExitLauncher,
-            () => IsVisible && WindowState != WindowState.Minimized, () => stagedUpdate is not null);
         var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+        tray = new TrayIcon(source, ShowLauncher, ToggleLauncher, InstallReadyUpdate, ExitLauncher,
+            () => IsVisible && WindowState != WindowState.Minimized, () => stagedUpdate is not null);
         hotkey = new GlobalHotkey(source, ToggleLauncher);
         if (!hotkey.Set(library.Preferences.Hotkey)) Status.Text = "喚出 KeyCase 的熱鍵無法註冊，可到設定更換。";
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
@@ -95,7 +96,7 @@ public partial class MainWindow : Window
     {
         base.OnClosing(e);
         if (e.Cancel) return;
-        if (!exitRequested && library.Preferences.MinimizeOnClose)
+        if (!exitRequested && library.Preferences.MinimizeOnClose && tray?.IsVisible == true)
         {
             e.Cancel = true;
             HideLauncher();
@@ -166,7 +167,7 @@ public partial class MainWindow : Window
 
     private void Render()
     {
-        if (Tabs is null || Slots is null || Favorites is null || MenuFileText is null) return;
+        if (!IsVisible || WindowState == WindowState.Minimized || Tabs is null) return;
         MenuFileText.Text = library.MenuPath is null
             ? "未命名選單"
             : Path.GetFileName(library.MenuPath) + (library.MenuDirty ? "（未儲存）" : "");
@@ -240,6 +241,19 @@ public partial class MainWindow : Window
             : shortcuts.Count == 0
                 ? "點空格或拖入檔案，即可新增捷徑。"
                 : "按 1–0 切換分頁。按格上的鍵啟動，按右鍵編輯。";
+    }
+
+    private void UpdateLayoutVisibility()
+    {
+        if (IsVisible && WindowState != WindowState.Minimized)
+        {
+            if (Tabs.Children.Count == 0) Render();
+            return;
+        }
+        Tabs.Children.Clear();
+        Slots.Children.Clear();
+        Favorites.Children.Clear();
+        icons.Clear();
     }
 
     private Button MakeSlot(int slot, string key, Dictionary<int, Shortcut> entries, bool favorite)

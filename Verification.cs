@@ -126,8 +126,10 @@ internal static partial class Verification
             Check(!window.Status.Text.Contains("無法註冊", StringComparison.Ordinal), "Test hotkey registration");
             SendMessage(handle, 0x0312, 1, 0);
             Check(!window.IsVisible, "Registered hotkey must hide a visible window");
+            Check(window.Slots.Children.Count == 0 && window.Tabs.Children.Count == 0 &&
+                  window.Favorites.Children.Count == 0, "Tray releases shortcut controls");
             SendMessage(handle, 0x0312, 1, 0);
-            Check(window.IsVisible, "Registered hotkey must show a hidden window");
+            Check(window.IsVisible && window.Slots.Children.Count == 30, "Hotkey restores the keyboard grid");
             Check(window.HasTrayIcon, "KeyCase notification icon");
             window.Close();
             Check(!window.IsVisible && window.HasTrayIcon, "Window close must keep the tray icon");

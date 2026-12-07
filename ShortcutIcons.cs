@@ -11,6 +11,8 @@ internal sealed partial class ShortcutIcons
 {
     private readonly Dictionary<(string Target, string Custom, int Index, string Base), Task<ImageSource?>> cached = [];
 
+    internal void Clear() => cached.Clear();
+
     public Task<ImageSource?> GetAsync(Shortcut shortcut)
     {
         var key = (shortcut.Target, shortcut.IconFile, shortcut.IconIndex, shortcut.RelativeTo);

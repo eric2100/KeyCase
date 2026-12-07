@@ -10,7 +10,9 @@ KeyCase 是重新實作的 Windows 快捷啟動器。它延續 MaxLauncher 的�
 
 ## 開始使用
 
-1. 解壓縮後，一般版開啟 `KeyCase.exe`，可攜版開啟 `KeyCase.Portable.exe`。兩版都內附 .NET。
+一般版和可攜版都提供內附 .NET 的版本及輕量版。輕量版需先安裝 [Windows x64 的 .NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)，線上更新也會繼續使用輕量版。
+
+1. 解壓縮後，一般版開啟 `KeyCase.exe`，可攜版開啟 `KeyCase.Portable.exe`。
 2. 點空格，或把檔案、資料夾拖進格子。在已設定的格子按右鍵可編輯捷徑，或選「使用檔案總管開啟」查看其來源位置。
 3. 按數字鍵 1–0 切換分頁，再按格上的鍵啟動。F1–F10 對應常用列。按 Ctrl + F 搜尋目前分頁和常用列。
 4. 用熱鍵喚出 KeyCase。v0.1.6 起再按一次會隱藏視窗。要更換組合，在「設定」點「錄製熱鍵」。
@@ -67,7 +69,7 @@ KeyCase 是重新實作的 Windows 快捷啟動器。它延續 MaxLauncher 的�
 
 視窗標題列和「關於」都會顯示目前版本，也可以從「關於」手動檢查更新。手動下載後可在系統匣選「安裝已下載的更新」，或選「結束 KeyCase」時安裝。啟用「全自動靜默更新」後，KeyCase 會在啟動時及背景定期檢查新版。一旦下載並驗證完成，會立即結束舊程序、替換執行檔，再啟動新版。一般版和可攜版都會沿用各自的設定。
 
-版本資訊放在公開的 [KeyCase-Updates](https://github.com/eric2100/KeyCase-Updates) 儲存庫。發行時先上傳 `KeyCase-<版本>-win-x64.exe`，確認可下載後，再更新 `main` 的 `update.json`。這個更新來源只包含發行檔和版本資訊。
+版本資訊放在公開的 [KeyCase-Updates](https://github.com/eric2100/KeyCase-Updates) 儲存庫。發行時先上傳 `KeyCase-<版本>-win-x64.exe` 和輕量版 `KeyCase-<版本>-win-x64-shared.exe`，確認可下載後，再更新 `main` 的 `update.json`。這個更新來源只包含發行檔和版本資訊。
 
 ## 建置
 
@@ -76,6 +78,7 @@ KeyCase 是重新實作的 Windows 快捷啟動器。它延續 MaxLauncher 的�
 ```powershell
 dotnet build -c Release
 dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded -o artifacts/win-x64
+dotnet publish -c Release -r win-x64 --self-contained false -p:KeyCaseSharedRuntime=true -p:PublishSingleFile=true -p:DebugType=embedded -o artifacts/win-x64-shared
 ```
 
 發佈可攜版時，將輸出的 `KeyCase.exe` 複製成 `KeyCase.Portable.exe`，與說明和授權檔一併壓縮。
