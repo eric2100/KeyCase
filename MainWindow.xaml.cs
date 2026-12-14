@@ -765,6 +765,19 @@ public partial class MainWindow : Window
 
     private void OpenMenuFile(object sender, RoutedEventArgs e) => ChooseMenuFile();
 
+    private void AddWindowsFavorites(object sender, RoutedEventArgs e)
+    {
+        var favorites = new Dictionary<int, Shortcut>(library.Favorites);
+        var added = WindowsFavorites.FillEmpty(favorites);
+        if (added == 0)
+        {
+            Status.Text = "F1–F10 已填滿，沒有新增捷徑。";
+            return;
+        }
+        if (Commit(library with { Favorites = favorites }))
+            Status.Text = $"已加入 {added} 個 Windows 捷徑到常用列。";
+    }
+
     private void SaveCurrentMenu(object sender, RoutedEventArgs e) => SaveMenu(saveAs: false);
 
     private void SaveMenuCopy(object sender, RoutedEventArgs e) => SaveMenu(saveAs: true);

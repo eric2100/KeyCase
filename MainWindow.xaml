@@ -34,6 +34,8 @@
                             <MenuItem Header="儲存選單" InputGestureText="Ctrl+S" Click="SaveCurrentMenu"/>
                             <MenuItem Header="另存選單" InputGestureText="Ctrl+Shift+S" Click="SaveMenuCopy"/>
                             <Separator/>
+                            <MenuItem Header="加入 Windows 常用捷徑" Click="AddWindowsFavorites"
+                                      ToolTip="只填入 F1–F10 的空格"/>
                             <MenuItem x:Name="RestoreMenu" Header="還原刪除的分頁" IsEnabled="False"/>
                         </ContextMenu>
                     </Button.ContextMenu>

@@ -12,6 +12,11 @@ internal static partial class Verification
 {
     public static void Run(string screenshot, string? expectedSettings)
     {
+        if (expectedSettings == "windows-template")
+        {
+            VerifyWindowsTemplate();
+            return;
+        }
         var directory = Directory.CreateTempSubdirectory("KeyCase-smoke-");
         var legacy = Path.Combine(directory.FullName, "legacy.mld");
         var settings = Path.Combine(directory.FullName, "settings.json");
@@ -144,7 +149,7 @@ internal static partial class Verification
         Check(window.Title == $"KeyCase v{Product.Version}", "Application title shows the current version");
         Check(window.HeaderText.Text == "KeyCase", "Application heading");
         var fileActions = window.MenuFilesButton.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>().ToArray();
-        Check(fileActions.Select(item => item.Header).SequenceEqual(new[] { "載入選單", "儲存選單", "另存選單", "還原刪除的分頁" }),
+        Check(fileActions.Select(item => item.Header).SequenceEqual(new[] { "載入選單", "儲存選單", "另存選單", "加入 Windows 常用捷徑", "還原刪除的分頁" }),
             "Toolbar groups all menu commands");
         var pageActions = ((FrameworkElement)window.Tabs.Children[1]).ContextMenu.Items
             .OfType<System.Windows.Controls.MenuItem>();
@@ -256,6 +261,35 @@ internal static partial class Verification
         }
         window.ExitLauncher();
         if (verifyTray) Check(!window.HasTrayIcon, "Explicit exit must dispose the tray icon");
+    }
+
+    private static void VerifyWindowsTemplate()
+    {
+        var directory = Directory.CreateTempSubdirectory("KeyCase-windows-template-");
+        var settings = Path.Combine(directory.FullName, "shortcuts.json");
+        var existing = new Shortcut("已設定", "notepad.exe");
+        var original = Library.Empty() with
+        {
+            Favorites = new() { [59] = existing, [64] = existing },
+            Preferences = new Preferences(Hotkey: "停用")
+        };
+        LibraryFile.Save(settings, original);
+        var window = new MainWindow(null, settings);
+        try
+        {
+            window.Show();
+            var action = window.MenuFilesButton.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>()
+                .Single(item => Equals(item.Header, "加入 Windows 常用捷徑"));
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+            var saved = LibraryFile.Load(settings);
+            Check(saved.Favorites.Count == 10 && saved.Favorites[59] == existing && saved.Favorites[64] == existing &&
+                  saved.Favorites[60].Arguments == "ncpa.cpl" && saved.Preferences == original.Preferences,
+                  "Windows template fills only empty favorite slots");
+            var contents = File.ReadAllText(settings);
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+            Check(File.ReadAllText(settings) == contents, "A full favorite bar is unchanged");
+        }
+        finally { window.ExitLauncher(); }
     }
 
     private static void Capture(Window window, string screenshot)
