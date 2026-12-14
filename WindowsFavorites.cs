@@ -9,7 +9,7 @@ internal static class WindowsFavorites
         var mmc = System.IO.Path.Combine(system, "mmc.exe");
         Shortcut[] shortcuts =
         [
-            new("印表機與掃描器", "ms-settings:printers"),
+            new("傳統印表機清單", System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "shell:PrintersFolder"),
             new("網路連線", control, "ncpa.cpl", system),
             new("程式和功能", control, "appwiz.cpl", system),
             new("音效裝置", control, "mmsys.cpl", system),

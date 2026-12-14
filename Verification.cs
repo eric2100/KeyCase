@@ -265,6 +265,14 @@ internal static partial class Verification
 
     private static void VerifyWindowsTemplate()
     {
+        var defaults = new Dictionary<int, Shortcut>();
+        Check(WindowsFavorites.FillEmpty(defaults) == 10 &&
+              defaults[59].Name == "傳統印表機清單" &&
+              Path.GetFileName(defaults[59].Target) == "explorer.exe" &&
+              File.Exists(defaults[59].Target) &&
+              defaults[59].Arguments == "shell:PrintersFolder",
+              "The default F1 opens the classic printers folder");
+
         var directory = Directory.CreateTempSubdirectory("KeyCase-windows-template-");
         var settings = Path.Combine(directory.FullName, "shortcuts.json");
         var existing = new Shortcut("已設定", "notepad.exe");
