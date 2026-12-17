@@ -87,20 +87,22 @@ public partial class App : Application
         {
             instance.Dispose();
             instance = null;
-            if (!resume) MessageBox.Show("KeyCase 已開啟。請從工作列或用快速鍵切回原視窗。", "KeyCase");
+            if (!resume) MessageBox.Show("KeyCase 已開啟。請從系統匣或用熱鍵喚出視窗。", "KeyCase");
             Shutdown();
             return;
         }
         Updates.Cleanup();
         var window = new MainWindow(resume ? null : e.Args.FirstOrDefault());
         SessionEnding += (_, _) => window.AllowSessionExit();
-        if (resume)
+        var startInTray = resume ? e.Args[1] != "normal" : e.Args.Length == 0;
+        if (startInTray)
         {
-            window.ShowActivated = false;
-            if (e.Args[1] == "minimized") window.WindowState = WindowState.Minimized;
+            _ = new WindowInteropHelper(window).EnsureHandle();
+            if (window.HasTrayIcon) return;
         }
-        if (resume && e.Args[1] == "hidden") _ = new WindowInteropHelper(window).EnsureHandle();
-        else window.Show();
+
+        if (resume) window.ShowActivated = false;
+        window.Show();
     }
 
     protected override void OnExit(ExitEventArgs e)

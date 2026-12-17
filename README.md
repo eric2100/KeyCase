@@ -12,7 +12,7 @@ KeyCase 是重新實作的 Windows 快捷啟動器。它延續 MaxLauncher 的�
 
 一般版和可攜版都提供內附 .NET 的版本及輕量版。輕量版需先安裝 [Windows x64 的 .NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)，線上更新也會繼續使用輕量版。
 
-1. 解壓縮後，一般版開啟 `KeyCase.exe`，可攜版開啟 `KeyCase.Portable.exe`。
+1. 解壓縮後，一般版開啟 `KeyCase.exe`，可攜版開啟 `KeyCase.Portable.exe`。啟動後會顯示系統匣圖示，點圖示或按熱鍵即可開啟主畫面。
 2. 點空格，或把檔案、資料夾拖進格子。在已設定的格子按右鍵可編輯捷徑，或選「使用檔案總管開啟」查看其來源位置。
 3. 按數字鍵 1–0 切換分頁，再按格上的鍵啟動。F1–F10 對應常用列。按 Ctrl + F 搜尋目前分頁和常用列。
 4. 用熱鍵喚出 KeyCase。v0.1.6 起再按一次會隱藏視窗。要更換組合，在「設定」點「錄製熱鍵」。
