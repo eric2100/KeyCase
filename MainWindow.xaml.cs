@@ -910,9 +910,15 @@ public partial class MainWindow : Window
         else if (library.Preferences.HideAfterLaunch) WindowState = WindowState.Minimized;
     }
 
-    private static string Resolve(string value, string baseDirectory)
+    internal static string Resolve(string value, string baseDirectory)
     {
         value = Environment.ExpandEnvironmentVariables(value.Trim());
+        if (value.Length > 0 && (value[0] is '\\' or '/') &&
+            !Path.IsPathFullyQualified(value) && Path.IsPathFullyQualified(baseDirectory))
+        {
+            var rootedCandidate = Path.GetFullPath(value, baseDirectory);
+            if (File.Exists(rootedCandidate) || Directory.Exists(rootedCandidate)) return rootedCandidate;
+        }
         if (value.Length == 0 || baseDirectory.Length == 0 || Path.IsPathRooted(value) ||
             Uri.TryCreate(value, UriKind.Absolute, out _)) return value;
 

@@ -18,6 +18,14 @@ internal static partial class Verification
             return;
         }
         var directory = Directory.CreateTempSubdirectory("KeyCase-smoke-");
+        var driveRelative = directory.FullName[2..];
+        Check(MainWindow.Resolve(driveRelative, directory.FullName) == directory.FullName,
+            "A rooted path without a drive uses the source menu's drive when the target exists");
+        var absent = Path.Combine(driveRelative, "missing.exe");
+        Check(MainWindow.Resolve(absent, directory.FullName) == absent &&
+              MainWindow.Resolve("https://example.com/", directory.FullName) == "https://example.com/" &&
+              MainWindow.Resolve(@"\\server\share\file.txt", directory.FullName) == @"\\server\share\file.txt",
+            "An unresolved drive-less path, a URL and a UNC path keep their original launch behavior");
         var legacy = Path.Combine(directory.FullName, "legacy.mld");
         var settings = Path.Combine(directory.FullName, "settings.json");
         if (expectedSettings == "remote")
