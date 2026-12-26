@@ -58,7 +58,36 @@ internal static class LibraryFile
                 history.Any(backup => backup is null || backup.DeletedPage is null || !ValidMenu(backup.Pages, backup.Favorites))))
             throw new InvalidDataException("捷徑設定的格式有誤。");
 
+        NormalizeShortcuts(library.Pages, library.Favorites);
+        if (library.DeleteHistory is { } backups)
+            foreach (var backup in backups)
+                NormalizeShortcuts(backup.Pages, backup.Favorites);
         return library;
+    }
+
+    private static void NormalizeShortcuts(List<Page> pages, Dictionary<int, Shortcut> favorites)
+    {
+        foreach (var entries in pages.Select(page => page.Shortcuts).Append(favorites))
+        {
+            foreach (var (key, item) in entries)
+            {
+                if (item is { Arguments: not null, WorkingDirectory: not null, Description: not null, Group: not null,
+                    IconFile: not null, LegacyWindowTitle: not null, LegacyProcessName: not null,
+                    LegacyRectangle: not null, RelativeTo: not null }) continue;
+                entries[key] = item with
+                {
+                    Arguments = item.Arguments ?? "",
+                    WorkingDirectory = item.WorkingDirectory ?? "",
+                    Description = item.Description ?? "",
+                    Group = item.Group ?? "",
+                    IconFile = item.IconFile ?? "",
+                    LegacyWindowTitle = item.LegacyWindowTitle ?? "",
+                    LegacyProcessName = item.LegacyProcessName ?? "",
+                    LegacyRectangle = item.LegacyRectangle ?? "",
+                    RelativeTo = item.RelativeTo ?? ""
+                };
+            }
+        }
     }
 
     private static bool ValidSlots(Dictionary<int, Shortcut>? entries, int[] slots) =>
@@ -78,6 +107,7 @@ internal static class LibraryFile
         var menu = JsonSerializer.Deserialize<MenuDocument>(input, Json);
         if (menu?.FormatVersion != MenuVersion || !ValidMenu(menu.Pages, menu.Favorites))
             throw new InvalidDataException("這個選單檔的格式或版本無法辨識。");
+        NormalizeShortcuts(menu.Pages, menu.Favorites);
         return current with
         {
             Pages = menu.Pages, Favorites = menu.Favorites, MenuPath = Path.GetFullPath(path), MenuDirty = false

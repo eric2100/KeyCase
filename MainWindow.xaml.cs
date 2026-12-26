@@ -72,7 +72,7 @@ public partial class MainWindow : Window
         tray = new TrayIcon(source, ShowLauncher, ToggleLauncher, InstallReadyUpdate, ExitLauncher,
             () => IsVisible && WindowState != WindowState.Minimized, () => stagedUpdate is not null);
         hotkey = new GlobalHotkey(source, ToggleLauncher);
-        if (!hotkey.Set(library.Preferences.Hotkey)) Status.Text = "喚出 KeyCase 的熱鍵無法註冊，可到設定更換。";
+        RegisterHotkey(library.Preferences.Hotkey);
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
             if (updateLifetime.IsCancellationRequested) return;
@@ -177,6 +177,7 @@ public partial class MainWindow : Window
         HotkeyText.Text = library.Preferences.Hotkey == HotkeyChord.Disabled
             ? "" : HotkeyChord.Display(library.Preferences.Hotkey);
         Tabs.Children.Clear();
+        Tabs.ColumnDefinitions.Clear();
         for (var index = 0; index < library.Pages.Count; index++)
         {
             var pageIndex = index;
@@ -185,12 +186,16 @@ public partial class MainWindow : Window
             var pageName = page.Name;
             var generatedName = pageName == $"分頁 {pageNumber}";
             var showName = !generatedName || page.Shortcuts.Count > 0;
+            Tabs.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = showName ? new GridLength(1, GridUnitType.Star) : new GridLength(40)
+            });
             var tabLabel = new DockPanel();
             var key = new TextBlock
             {
                 Text = pageNumber.ToString(),
                 FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 4, 0)
+                Margin = showName ? new Thickness(0, 0, 6, 0) : default
             };
             DockPanel.SetDock(key, Dock.Left);
             tabLabel.Children.Add(key);
@@ -203,17 +208,13 @@ public partial class MainWindow : Window
             {
                 Content = tabLabel,
                 Padding = new Thickness(4, 5, 4, 5),
-                Margin = new Thickness(0, 0, 4, 0),
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                FontSize = 12,
-                FontWeight = index == selected ? FontWeights.Bold : FontWeights.Normal,
+                Margin = new Thickness(4, 0, 0, 0),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                FontSize = 14,
                 ToolTip = showName ? pageName : "空白分頁"
             };
-            if (index == selected)
-            {
-                button.SetResourceReference(BackgroundProperty, "Accent");
-                button.SetResourceReference(ForegroundProperty, SystemParameters.HighContrast ? SystemColors.HighlightTextBrushKey : "Surface");
-            }
+            Grid.SetColumn(button, index);
+            SetTabSelection(button, index == selected);
             AutomationProperties.SetName(button, showName ? $"分頁 {pageNumber}：{pageName}" : $"分頁 {pageNumber}，空白");
             button.Click += (_, _) => SelectPage(pageIndex, true);
             button.ContextMenu = PageMenu(pageIndex, button);
@@ -229,11 +230,36 @@ public partial class MainWindow : Window
             foreach (var slot in LibraryFile.Favorites)
                 Favorites.Children.Add(MakeSlot(slot, "F" + (slot - 58), library.Favorites, true));
 
+        RenderPage();
+    }
+
+    private static void SetTabSelection(Button button, bool active)
+    {
+        button.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
+        if (active)
+        {
+            button.SetResourceReference(BackgroundProperty, "Accent");
+            button.SetResourceReference(ForegroundProperty, SystemParameters.HighContrast ? SystemColors.HighlightTextBrushKey : "Surface");
+        }
+        else
+        {
+            button.ClearValue(BackgroundProperty);
+            button.ClearValue(ForegroundProperty);
+        }
+    }
+
+    private void RenderPage()
+    {
         Slots.Children.Clear();
         var shortcuts = library.Pages[selected].Shortcuts;
         for (var index = 0; index < LibraryFile.Slots.Length; index++)
             Slots.Children.Add(MakeSlot(LibraryFile.Slots[index], KeyLabels[index].ToString(), shortcuts, false));
+        UpdateStatus();
+    }
 
+    private void UpdateStatus()
+    {
+        var shortcuts = library.Pages[selected].Shortcuts;
         var count = (library.Preferences.ShowFavorites ? library.Favorites.Values.Count(Matches) : 0) + shortcuts.Values.Count(Matches);
         var searchScope = library.Preferences.ShowFavorites ? "這個分頁和常用列" : "這個分頁";
         Status.Text = Search.Text.Trim().Length > 0
@@ -480,12 +506,38 @@ public partial class MainWindow : Window
             .Any(value => value.Contains(query, StringComparison.CurrentCultureIgnoreCase));
     }
 
-    private void SearchChanged(object sender, TextChangedEventArgs e) => Render();
+    private void SearchChanged(object sender, TextChangedEventArgs e)
+    {
+        if (Tabs is null || Tabs.Children.Count == 0) return;
+        RefreshMatches(Slots, LibraryFile.Slots, library.Pages[selected].Shortcuts, false);
+        if (library.Preferences.ShowFavorites)
+            RefreshMatches(Favorites, LibraryFile.Favorites, library.Favorites, true);
+        UpdateStatus();
+    }
+
+    private void RefreshMatches(Panel panel, int[] keys, Dictionary<int, Shortcut> entries, bool favorite)
+    {
+        for (var index = 0; index < keys.Length; index++)
+        {
+            var slot = keys[index];
+            if (!entries.TryGetValue(slot, out var item) || panel.Children[index].IsEnabled == Matches(item))
+                continue;
+            var label = favorite ? "F" + (index + 1) : KeyLabels[index].ToString();
+            var replacement = MakeSlot(slot, label, entries, favorite);
+            panel.Children.RemoveAt(index);
+            panel.Children.Insert(index, replacement);
+        }
+    }
 
     private void SelectPage(int index, bool focus)
     {
-        selected = index;
-        Render();
+        if (selected != index)
+        {
+            SetTabSelection((Button)Tabs.Children[selected], false);
+            selected = index;
+            SetTabSelection((Button)Tabs.Children[selected], true);
+            RenderPage();
+        }
         if (focus) ((Button)Tabs.Children[index]).Focus();
     }
 
@@ -603,6 +655,13 @@ public partial class MainWindow : Window
         return choice;
     }
 
+    private bool RegisterHotkey(string chord)
+    {
+        var registered = hotkey?.Set(chord) != false;
+        HotkeyWarning.Visibility = registered ? Visibility.Collapsed : Visibility.Visible;
+        return registered;
+    }
+
     private void OpenSettings(object sender, RoutedEventArgs e)
     {
         var previous = library.Preferences;
@@ -610,19 +669,19 @@ public partial class MainWindow : Window
         var next = Forms.Settings(this, library.Preferences);
         if (next is null)
         {
-            hotkey?.Set(previous.Hotkey);
+            RegisterHotkey(previous.Hotkey);
             return;
         }
-        if (hotkey?.Set(next.Hotkey) == false)
+        if (!RegisterHotkey(next.Hotkey))
         {
-            hotkey.Set(previous.Hotkey);
+            RegisterHotkey(previous.Hotkey);
             MessageBox.Show(this, "Windows 保留了這個熱鍵，或已有其他程式使用。請選另一組。",
                 "KeyCase", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         if (!Commit(library with { Preferences = next }))
         {
-            hotkey?.Set(previous.Hotkey);
+            RegisterHotkey(previous.Hotkey);
             return;
         }
         Topmost = next.StayOnTop;

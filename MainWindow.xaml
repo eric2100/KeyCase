@@ -72,6 +72,7 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <TextBlock x:Name="FavoritesLabel" Text="常用捷徑" FontWeight="SemiBold" Margin="1,0,0,4"/>
@@ -81,11 +82,11 @@
             </Border>
 
             <DockPanel Grid.Row="2" Margin="0,0,0,5">
-                <Button DockPanel.Dock="Right" Content="新增" Click="AddTab" Margin="6,0,0,0"
+                <Button DockPanel.Dock="Right" Content="新增" Click="AddTab" Margin="6,0,0,0" MinWidth="56" FontSize="14"
                         ToolTip="新增分頁" AutomationProperties.Name="新增分頁"/>
-                <Button DockPanel.Dock="Right" Content="選項" Click="TabOptions" Margin="6,0,0,0"
+                <Button DockPanel.Dock="Right" Content="選項" Click="TabOptions" Margin="6,0,0,0" MinWidth="56" FontSize="14"
                         ToolTip="分頁選項" AutomationProperties.Name="分頁選項"/>
-                <UniformGrid x:Name="Tabs" Rows="1"/>
+                <Grid x:Name="Tabs" Height="40" Margin="-4,0,0,0"/>
             </DockPanel>
 
             <Border Grid.Row="3" Padding="4" CornerRadius="7" BorderThickness="1"
@@ -100,6 +101,9 @@
                 <TextBlock x:Name="Status" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis"
                            AutomationProperties.LiveSetting="Polite"/>
             </DockPanel>
+            <TextBlock x:Name="HotkeyWarning" Grid.Row="5" Margin="0,4,0,0" Visibility="Collapsed"
+                       Text="喚出 KeyCase 的熱鍵無法註冊，請到「設定」更換。"
+                       FontWeight="SemiBold" Foreground="{DynamicResource Ink}" AutomationProperties.LiveSetting="Assertive"/>
         </Grid>
     </Grid>
 </Window>

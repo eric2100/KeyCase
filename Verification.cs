@@ -133,10 +133,69 @@ internal static partial class Verification
 
         var window = new MainWindow(null, settings);
         window.Show();
+        var failures = new List<string>();
+        var namedTab = (System.Windows.Controls.Button)window.Tabs.Children[0];
+        var numericTab = (System.Windows.Controls.Button)window.Tabs.Children[5];
+        if (namedTab.ActualHeight < 40 || namedTab.FontSize != 14 ||
+            namedTab.HorizontalContentAlignment != HorizontalAlignment.Center ||
+            numericTab.ActualWidth >= namedTab.ActualWidth)
+            failures.Add("Large centered tabs and narrow numeric tabs");
+
+        var emptySlot = window.Slots.Children[1];
+        window.Search.Text = "記事本";
+        if (window.Tabs.Children[0] != namedTab || window.Slots.Children[1] != emptySlot ||
+            ((System.Windows.Controls.Button)window.Favorites.Children[0]).IsEnabled)
+            failures.Add("Search only refreshes changed slots");
+        var match = window.Slots.Children[0];
+        window.Search.Text = "記事";
+        if (window.Slots.Children[0] != match || !match.IsEnabled)
+            failures.Add("An unchanged search result retains its control");
+        window.Search.Clear();
+        var favorite = window.Favorites.Children[0];
+        if (!favorite.IsEnabled) failures.Add("Clearing the search restores favorites");
+        ((System.Windows.Controls.Button)window.Tabs.Children[1]).RaiseEvent(
+            new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        if (window.Favorites.Children[0] != favorite || window.Tabs.Children[0] != namedTab)
+            failures.Add("Switching pages retains tabs and favorites");
+        ((System.Windows.Controls.Button)window.Tabs.Children[0]).RaiseEvent(
+            new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+
+        var invalidSettings = Path.Combine(directory.FullName, "invalid-hotkey.json");
+        LibraryFile.Save(invalidSettings, imported with { Preferences = new Preferences(Hotkey: "invalid") });
+        var invalidWindow = new MainWindow(null, invalidSettings);
+        invalidWindow.Show();
+        invalidWindow.Search.Text = "測試";
+        ((System.Windows.Controls.Button)invalidWindow.Tabs.Children[1]).RaiseEvent(
+            new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        if (!invalidWindow.HotkeyWarning.IsVisible)
+            failures.Add("Hotkey warning survives rendering and searching");
+        invalidWindow.ExitLauncher();
+
+        var nullMenu = Path.Combine(directory.FullName, "null-fields.keycase");
+        File.WriteAllText(nullMenu, """
+            {"FormatVersion":1,"Pages":[{"Name":"測試","Shortcuts":{"16":{"Name":"程式","Target":"notepad.exe",
+            "Description":null,"Arguments":null,"WorkingDirectory":null,"Group":null,"IconFile":null,"RelativeTo":null}}}],"Favorites":{}}
+            """);
+        var nullSlot = LibraryFile.LoadMenu(nullMenu, imported).Pages[0].Shortcuts[16];
+        if (nullSlot.Description != "" || nullSlot.Arguments != "" || nullSlot.WorkingDirectory != "" ||
+            nullSlot.Group != "" || nullSlot.IconFile != "" || nullSlot.RelativeTo != "")
+            failures.Add("Null optional shortcut fields are normalized");
+        var nullSettings = Path.Combine(directory.FullName, "null-fields.json");
+        File.WriteAllText(nullSettings, File.ReadAllText(nullMenu).Replace("\"FormatVersion\":1", "\"Preferences\":{}"));
+        Check(LibraryFile.Load(nullSettings).Pages[0].Shortcuts[16] == nullSlot,
+            "Local settings and menu files normalize optional fields consistently");
+        File.WriteAllText(nullMenu, File.ReadAllText(nullMenu).Replace("\"notepad.exe\"", "null"));
+        try
+        {
+            LibraryFile.LoadMenu(nullMenu, imported);
+            failures.Add("A null target must be rejected");
+        }
+        catch (InvalidDataException) { }
+        Check(failures.Count == 0, string.Join(", ", failures));
         if (verifyTray)
         {
             var handle = new WindowInteropHelper(window).Handle;
-            Check(!window.Status.Text.Contains("無法註冊", StringComparison.Ordinal), "Test hotkey registration");
+            Check(!window.HotkeyWarning.IsVisible, "Test hotkey registration");
             SendMessage(handle, 0x0312, 1, 0);
             Check(!window.IsVisible, "Registered hotkey must hide a visible window");
             Check(window.Slots.Children.Count == 0 && window.Tabs.Children.Count == 0 &&
