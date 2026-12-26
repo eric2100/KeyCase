@@ -9,18 +9,68 @@ namespace KeyCase;
 
 internal sealed partial class ShortcutIcons
 {
-    private readonly Dictionary<(string Target, string Custom, int Index, string Base), Task<ImageSource?>> cached = [];
+    private readonly record struct IconKey(string Target, string Custom, int Index, string Base)
+    {
+        public IconKey(Shortcut item) : this(item.Target, item.IconFile, item.IconIndex, item.RelativeTo) { }
+    }
+    private readonly Dictionary<IconKey, Task<ImageSource?>> cached = [];
+    private readonly Dictionary<IconKey, CancellationTokenSource> pending = [];
+    private readonly SemaphoreSlim readers = new(2);
 
-    internal void Clear() => cached.Clear();
+    internal void Clear()
+    {
+        CancelUnused([]);
+        cached.Clear();
+    }
+
+    internal void Suspend()
+    {
+        CancelUnused([]);
+        var keep = cached.Where(entry => entry.Value.IsCompletedSuccessfully && entry.Value.Result is not null)
+            .TakeLast(40).ToArray();
+        cached.Clear();
+        foreach (var entry in keep) cached.Add(entry.Key, entry.Value);
+    }
+
+    internal void CancelUnused(IEnumerable<Shortcut> visible)
+    {
+        if (pending.Count == 0) return;
+        var needed = visible.Select(item => new IconKey(item)).ToHashSet();
+        foreach (var (key, source) in pending.ToArray())
+        {
+            if (needed.Contains(key) && !cached[key].IsCompleted) continue;
+            if (!cached[key].IsCompleted)
+            {
+                source.Cancel();
+                cached.Remove(key);
+            }
+            source.Dispose();
+            pending.Remove(key);
+        }
+    }
 
     public Task<ImageSource?> GetAsync(Shortcut shortcut)
     {
-        var key = (shortcut.Target, shortcut.IconFile, shortcut.IconIndex, shortcut.RelativeTo);
+        var key = new IconKey(shortcut);
         if (cached.TryGetValue(key, out var icon)) return icon;
-        if (cached.Count >= 512) cached.Clear();
-        icon = Task.Run(() => Read(shortcut));
+        if (cached.Count >= 512) Clear();
+        var source = new CancellationTokenSource();
+        pending.Add(key, source);
+        icon = ReadAsync(shortcut, source.Token);
         cached.Add(key, icon);
         return icon;
+    }
+
+    private async Task<ImageSource?> ReadAsync(Shortcut shortcut, CancellationToken token)
+    {
+        await readers.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var image = await Task.Run(() => Read(shortcut), token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return image;
+        }
+        finally { readers.Release(); }
     }
 
     private static ImageSource? Read(Shortcut shortcut)

@@ -157,6 +157,8 @@ internal static partial class Verification
             new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
         if (window.Favorites.Children[0] != favorite || window.Tabs.Children[0] != namedTab)
             failures.Add("Switching pages retains tabs and favorites");
+        if (window.Slots.Children[1] != emptySlot || window.Slots.Children[0] == match)
+            failures.Add("Switching pages reuses an unchanged empty slot and replaces a changed shortcut");
         ((System.Windows.Controls.Button)window.Tabs.Children[0]).RaiseEvent(
             new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
 
@@ -170,6 +172,48 @@ internal static partial class Verification
         if (!invalidWindow.HotkeyWarning.IsVisible)
             failures.Add("Hotkey warning survives rendering and searching");
         invalidWindow.ExitLauncher();
+
+        var retryFolder = directory.CreateSubdirectory("retry");
+        var retrySettings = Path.Combine(retryFolder.FullName, "retry.json");
+        LibraryFile.Save(retrySettings, imported with { Preferences = new Preferences(Hotkey: "停用", SilentUpdates: true) });
+        File.WriteAllText(Path.Combine(retryFolder.FullName, "update-error.txt"), "retry");
+        var retryWindow = new MainWindow(null, retrySettings);
+        _ = new WindowInteropHelper(retryWindow).EnsureHandle();
+        retryWindow.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() => { }));
+        var timer = (System.Windows.Threading.DispatcherTimer)typeof(MainWindow)
+            .GetField("updateTimer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(retryWindow)!;
+        if (!timer.IsEnabled || timer.Interval < TimeSpan.FromMinutes(29) || timer.Interval > TimeSpan.FromMinutes(30))
+            failures.Add($"A failed startup update schedules a single wake-up in 30 minutes: {timer.IsEnabled}, {timer.Interval}");
+        retryWindow.ResumeFromSleep();
+        Check(timer.IsEnabled && timer.Interval > TimeSpan.FromMinutes(29) && timer.Interval <= TimeSpan.FromMinutes(30),
+            "An early resume preserves the scheduled retry");
+        typeof(MainWindow).GetField("nextCheck", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(retryWindow, DateTimeOffset.UtcNow.AddMinutes(-1));
+        retryWindow.ResumeFromSleep();
+        Check(timer.IsEnabled && timer.Interval == TimeSpan.FromHours(4), "Overdue resume starts a new check");
+        retryWindow.ExitLauncher();
+        Check(!timer.IsEnabled, "Exit stops scheduled checks");
+
+        var iconQueue = new ShortcutIcons();
+        var pending = Enumerable.Range(0, 64).Select(i =>
+            iconQueue.GetAsync(new Shortcut("測試", directory.FullName, IconIndex: i))).ToArray();
+        iconQueue.Suspend();
+        try { Task.WhenAll(pending).GetAwaiter().GetResult(); }
+        catch (OperationCanceledException) { }
+        if (!pending.Any(task => task.IsCanceled))
+            failures.Add("Hiding the window cancels obsolete icon reads");
+        var iconFile = new Shortcut("程式", Environment.ProcessPath!, IconFile: Environment.ProcessPath!);
+        var firstIcon = iconQueue.GetAsync(iconFile);
+        Check(firstIcon.GetAwaiter().GetResult() is not null, "Icon is available for reuse");
+        iconQueue.Suspend();
+        if (iconQueue.GetAsync(iconFile) != firstIcon)
+            failures.Add("A recent, completed icon is reused across a short hide");
+        if (iconQueue.GetAsync(iconFile with { IconFile = directory.FullName }) == firstIcon)
+            failures.Add("Changing the icon path invalidates the previous icon");
+        iconQueue.Clear();
+        Check(iconQueue.GetAsync(iconFile) != firstIcon, "Expiry drops cached icons");
+        iconQueue.Clear();
 
         var nullMenu = Path.Combine(directory.FullName, "null-fields.keycase");
         File.WriteAllText(nullMenu, """

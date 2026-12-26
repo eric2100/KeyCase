@@ -24,7 +24,9 @@ public partial class MainWindow : Window
     private bool manuallyRequestedUpdate;
     private string? stagedUpdate;
     private readonly ShortcutIcons icons = new();
-    private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(15) };
+    private readonly Button?[] emptySlots = new Button[LibraryFile.Slots.Length];
+    private readonly DispatcherTimer cacheExpiry = new() { Interval = TimeSpan.FromSeconds(30) };
+    private readonly DispatcherTimer updateTimer = new();
     private DateTimeOffset nextCheck;
     private bool resumeAfterUpdate;
     private bool lastUpdateFailed;
@@ -57,6 +59,7 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => UpdateLayoutVisibility();
         if (openPath is not null) Loaded += (_, _) => LoadMenuPath(openPath);
         updateTimer.Tick += async (_, _) => await AutomaticUpdateTick();
+        cacheExpiry.Tick += (_, _) => ClearCaches();
         tabHoverTimer.Tick += (_, _) =>
         {
             var target = hoverPage;
@@ -73,6 +76,7 @@ public partial class MainWindow : Window
             () => IsVisible && WindowState != WindowState.Minimized, () => stagedUpdate is not null);
         hotkey = new GlobalHotkey(source, ToggleLauncher);
         RegisterHotkey(library.Preferences.Hotkey);
+        SystemEvents.PowerModeChanged += PowerModeChanged;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
             if (updateLifetime.IsCancellationRequested) return;
@@ -84,6 +88,8 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         updateLifetime.Cancel();
+        SystemEvents.PowerModeChanged -= PowerModeChanged;
+        ClearCaches();
         updateTimer.Stop();
         tabHoverTimer.Stop();
         hotkey?.Dispose();
@@ -117,7 +123,7 @@ public partial class MainWindow : Window
                 e.Cancel = true;
                 exitRequested = false;
                 resumeAfterUpdate = false;
-                nextCheck = DateTimeOffset.UtcNow.AddMinutes(30);
+                ScheduleUpdate(TimeSpan.FromMinutes(30));
                 Status.Text = "無法啟動自動更新。可從「關於」再試一次。";
             }
             else if (IsVisible)
@@ -250,10 +256,8 @@ public partial class MainWindow : Window
 
     private void RenderPage()
     {
-        Slots.Children.Clear();
-        var shortcuts = library.Pages[selected].Shortcuts;
-        for (var index = 0; index < LibraryFile.Slots.Length; index++)
-            Slots.Children.Add(MakeSlot(LibraryFile.Slots[index], KeyLabels[index].ToString(), shortcuts, false));
+        RefreshSlots(Slots, LibraryFile.Slots, library.Pages[selected].Shortcuts, false);
+        CancelUnusedIcons();
         UpdateStatus();
     }
 
@@ -273,13 +277,22 @@ public partial class MainWindow : Window
     {
         if (IsVisible && WindowState != WindowState.Minimized)
         {
+            cacheExpiry.Stop();
             if (Tabs.Children.Count == 0) Render();
             return;
         }
         Tabs.Children.Clear();
         Slots.Children.Clear();
         Favorites.Children.Clear();
+        icons.Suspend();
+        cacheExpiry.Start();
+    }
+
+    private void ClearCaches()
+    {
+        cacheExpiry.Stop();
         icons.Clear();
+        Array.Clear(emptySlots);
     }
 
     private Button MakeSlot(int slot, string key, Dictionary<int, Shortcut> entries, bool favorite)
@@ -289,6 +302,7 @@ public partial class MainWindow : Window
         var showItem = item is not null && Matches(item);
         var candidate = new Button
         {
+            Tag = item,
             Margin = new Thickness(2),
             Padding = new Thickness(favorite ? 6 : 4, 4, favorite ? 6 : 4, 4),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -365,11 +379,11 @@ public partial class MainWindow : Window
             menu.Items.Add(remove);
         }
         candidate.ContextMenu = menu;
-        var address = new SlotAddress(favorite ? null : selected, slot);
-        if (showItem) EnableDrag(candidate, address);
+        SlotAddress Address() => new(favorite ? null : selected, slot);
+        if (showItem) EnableDrag(candidate, () => Address());
         candidate.DragOver += (_, e) =>
         {
-            e.Effects = InternalDrag(e) && layoutDrag is SlotAddress source && source != address
+            e.Effects = InternalDrag(e) && layoutDrag is SlotAddress source && source != Address()
                 ? DragDropEffects.Move
                 : e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
             MarkDropTarget(candidate, e.Effects != DragDropEffects.None);
@@ -380,7 +394,7 @@ public partial class MainWindow : Window
         {
             MarkDropTarget(candidate, false);
             if (InternalDrag(e) && layoutDrag is SlotAddress source)
-                e.Effects = MoveShortcut(source, address) ? DragDropEffects.Move : DragDropEffects.None;
+                e.Effects = MoveShortcut(source, Address()) ? DragDropEffects.Move : DragDropEffects.None;
             else if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } paths)
                 Edit(slot, favorite, paths[0]);
             else if (e.Data.GetDataPresent(DataFormats.FileDrop))
@@ -390,7 +404,7 @@ public partial class MainWindow : Window
         return candidate;
     }
 
-    private void EnableDrag(Button button, object payload)
+    private void EnableDrag(Button button, Func<object> payload)
     {
         Point? start = null;
         button.PreviewMouseLeftButtonDown += (_, e) => start = e.GetPosition(this);
@@ -406,7 +420,7 @@ public partial class MainWindow : Window
             start = null;
             e.Handled = true;
             button.ReleaseMouseCapture();
-            layoutDrag = payload;
+            layoutDrag = payload();
             try
             {
                 DragDrop.DoDragDrop(this, new DataObject(LayoutDragFormat, "KeyCase"), DragDropEffects.Move);
@@ -422,7 +436,7 @@ public partial class MainWindow : Window
     private void WirePageDrag(Button button, int pageIndex)
     {
         button.AllowDrop = true;
-        if (library.Pages.Count > 1) EnableDrag(button, pageIndex);
+        if (library.Pages.Count > 1) EnableDrag(button, () => pageIndex);
         button.DragOver += (_, e) =>
         {
             if (!InternalDrag(e)) return;
@@ -497,7 +511,20 @@ public partial class MainWindow : Window
         return true;
     }
 
-    private async Task SetShortcutIcon(Image image, Shortcut item) => image.Source = await icons.GetAsync(item);
+    private async Task SetShortcutIcon(Image image, Shortcut item)
+    {
+        try
+        {
+            var read = icons.GetAsync(item);
+            if (read.IsCompletedSuccessfully) image.Source = read.Result;
+            else
+            {
+                var source = await read;
+                if (image.IsVisible) image.Source = source;
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
 
     private bool Matches(Shortcut item)
     {
@@ -509,22 +536,34 @@ public partial class MainWindow : Window
     private void SearchChanged(object sender, TextChangedEventArgs e)
     {
         if (Tabs is null || Tabs.Children.Count == 0) return;
-        RefreshMatches(Slots, LibraryFile.Slots, library.Pages[selected].Shortcuts, false);
+        RefreshSlots(Slots, LibraryFile.Slots, library.Pages[selected].Shortcuts, false);
         if (library.Preferences.ShowFavorites)
-            RefreshMatches(Favorites, LibraryFile.Favorites, library.Favorites, true);
+            RefreshSlots(Favorites, LibraryFile.Favorites, library.Favorites, true);
+        CancelUnusedIcons();
         UpdateStatus();
     }
 
-    private void RefreshMatches(Panel panel, int[] keys, Dictionary<int, Shortcut> entries, bool favorite)
+    private void CancelUnusedIcons()
+    {
+        var visible = Slots.Children.OfType<Button>().Concat(Favorites.Children.OfType<Button>())
+            .Where(button => button.IsEnabled).Select(button => button.Tag).OfType<Shortcut>();
+        icons.CancelUnused(visible);
+    }
+
+    private void RefreshSlots(Panel panel, int[] keys, Dictionary<int, Shortcut> entries, bool favorite)
     {
         for (var index = 0; index < keys.Length; index++)
         {
             var slot = keys[index];
-            if (!entries.TryGetValue(slot, out var item) || panel.Children[index].IsEnabled == Matches(item))
+            entries.TryGetValue(slot, out var item);
+            if (index < panel.Children.Count && panel.Children[index] is Button current &&
+                Equals(current.Tag, item) && current.IsEnabled == (item is null || Matches(item)))
                 continue;
             var label = favorite ? "F" + (index + 1) : KeyLabels[index].ToString();
-            var replacement = MakeSlot(slot, label, entries, favorite);
-            panel.Children.RemoveAt(index);
+            var replacement = !favorite && item is null
+                ? emptySlots[index] ??= MakeSlot(slot, label, entries, false)
+                : MakeSlot(slot, label, entries, favorite);
+            if (index < panel.Children.Count) panel.Children.RemoveAt(index);
             panel.Children.Insert(index, replacement);
         }
     }
@@ -695,21 +734,50 @@ public partial class MainWindow : Window
 
     private void RefreshUpdateSchedule()
     {
+        updateTimer.Stop();
         if (!library.Preferences.SilentUpdates)
-        {
-            updateTimer.Stop();
             return;
+        if (lastUpdateFailed) ScheduleUpdate(TimeSpan.FromMinutes(30));
+        else
+        {
+            nextCheck = DateTimeOffset.UtcNow;
+            _ = AutomaticUpdateTick();
         }
-        nextCheck = DateTimeOffset.UtcNow.AddMinutes(lastUpdateFailed ? 30 : 0);
+    }
+
+    private void ScheduleUpdate(TimeSpan delay)
+    {
+        updateTimer.Stop();
+        if (!library.Preferences.SilentUpdates || updateLifetime.IsCancellationRequested) return;
+        nextCheck = DateTimeOffset.UtcNow + delay;
+        updateTimer.Interval = delay;
         updateTimer.Start();
-        _ = AutomaticUpdateTick();
+    }
+
+    private void PowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume) Dispatcher.BeginInvoke(new Action(ResumeFromSleep));
+    }
+
+    internal void ResumeFromSleep()
+    {
+        if (cacheExpiry.IsEnabled) ClearCaches();
+        if (updateTimer.IsEnabled) _ = AutomaticUpdateTick();
     }
 
     private async Task AutomaticUpdateTick()
     {
-        var now = DateTimeOffset.UtcNow;
-        if (stagedUpdate is not null || now < nextCheck || checkingUpdate) return;
-        nextCheck = now.AddHours(4);
+        updateTimer.Stop();
+        if (updateLifetime.IsCancellationRequested || !library.Preferences.SilentUpdates || stagedUpdate is not null) return;
+        var remaining = nextCheck - DateTimeOffset.UtcNow;
+        if (remaining > TimeSpan.Zero)
+        {
+            updateTimer.Interval = remaining;
+            updateTimer.Start();
+            return;
+        }
+        ScheduleUpdate(TimeSpan.FromHours(4));
+        if (checkingUpdate) return;
         await CheckUpdate(null);
     }
 
@@ -769,7 +837,7 @@ public partial class MainWindow : Window
                 MessageBox.Show(dialog, $"無法完成線上更新。\n\n{error.Message}", "KeyCase",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             else if (IsVisible) Status.Text = "自動更新暫時無法使用，可從「關於」重試。";
-            if (dialog is null) nextCheck = DateTimeOffset.UtcNow.AddMinutes(30);
+            if (dialog is null) ScheduleUpdate(TimeSpan.FromMinutes(30));
         }
         finally { checkingUpdate = false; }
     }
