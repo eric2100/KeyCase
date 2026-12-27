@@ -122,10 +122,10 @@ internal static class Updates
         var start = new ProcessStartInfo(target) { UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("--resume-after-update");
         start.ArgumentList.Add(state);
-        using var application = Process.Start(start);
+        using var application = Process.Start(start) ?? throw new InvalidOperationException("無法重新啟動 KeyCase。");
     }
 
-    public static void Install(string target, int processId, long startTicks)
+    public static void Install(string target, int processId, long startTicks, Action? restart)
     {
         var self = Environment.ProcessPath!;
         var directory = Path.GetDirectoryName(target)!;
@@ -154,15 +154,42 @@ internal static class Updates
             }
             catch (AbandonedMutexException) { }
 
+            var held = true;
             try
             {
-                if (FileVersion(target) >= Product.Version) return;
+                // The restarted launcher must be able to acquire its instance mutex.
+                void Resume()
+                {
+                    guard.ReleaseMutex();
+                    held = false;
+                    restart?.Invoke();
+                }
+                if (FileVersion(target) >= Product.Version)
+                {
+                    Resume();
+                    return;
+                }
                 File.Copy(self, replacement);
-                File.Replace(replacement, target, null);
+                ReplaceAndRestart(replacement, target, Resume);
             }
-            finally { guard.ReleaseMutex(); }
+            finally { if (held) guard.ReleaseMutex(); }
         }
         finally { if (File.Exists(replacement)) File.Delete(replacement); }
+    }
+
+    internal static void ReplaceAndRestart(string replacement, string target, Action restart)
+    {
+        var backup = replacement + ".previous";
+        File.Replace(replacement, target, backup);
+        try { restart(); }
+        catch
+        {
+            File.Replace(backup, target, null);
+            throw;
+        }
+        try { File.Delete(backup); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private static Version FileVersion(string path)

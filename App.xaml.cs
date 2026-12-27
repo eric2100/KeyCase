@@ -56,8 +56,7 @@ public partial class App : Application
             var restart = e.Args.Length == 5 && e.Args[4] is "normal" or "minimized" or "hidden";
             try
             {
-                Updates.Install(target, processId, startTicks);
-                if (restart) Updates.Reopen(target, e.Args[4]);
+                Updates.Install(target, processId, startTicks, restart ? () => Updates.Reopen(target, e.Args[4]) : null);
                 Shutdown(0);
             }
             catch (Exception error)

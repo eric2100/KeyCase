@@ -25,11 +25,13 @@ public partial class MainWindow : Window
     private string? stagedUpdate;
     private readonly ShortcutIcons icons = new();
     private readonly Button?[] emptySlots = new Button[LibraryFile.Slots.Length];
+    private readonly Button?[] previousSlots = new Button[LibraryFile.Slots.Length];
     private readonly DispatcherTimer cacheExpiry = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer updateTimer = new();
     private DateTimeOffset nextCheck;
     private bool resumeAfterUpdate;
     private bool lastUpdateFailed;
+    private string? updateNotice;
     private const string LayoutDragFormat = "KeyCase.MenuLayout";
     private readonly DispatcherTimer tabHoverTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private object? layoutDrag;
@@ -168,12 +170,17 @@ public partial class MainWindow : Window
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
-        Focus();
+        if (Tabs.Children.Count > selected) ((Button)Tabs.Children[selected]).Focus();
     }
 
     private void Render()
     {
-        if (!IsVisible || WindowState == WindowState.Minimized || Tabs is null) return;
+        if (Tabs is null) return;
+        if (!IsVisible || WindowState == WindowState.Minimized)
+        {
+            ClearHiddenLayout();
+            return;
+        }
         MenuFileText.Text = library.MenuPath is null
             ? "未命名選單"
             : Path.GetFileName(library.MenuPath) + (library.MenuDirty ? "（未儲存）" : "");
@@ -279,20 +286,33 @@ public partial class MainWindow : Window
         {
             cacheExpiry.Stop();
             if (Tabs.Children.Count == 0) Render();
+            else
+            {
+                foreach (var button in Favorites.Children.OfType<Button>()) EnsureIcon(button);
+                RenderPage();
+            }
+            if (updateNotice is not null) Dispatcher.BeginInvoke(DispatcherPriority.Background, PresentUpdateNotice);
             return;
         }
-        Tabs.Children.Clear();
-        Slots.Children.Clear();
-        Favorites.Children.Clear();
         icons.Suspend();
         cacheExpiry.Start();
+    }
+
+    private void ClearHiddenLayout()
+    {
+        Slots.Children.Clear();
+        Tabs.Children.Clear();
+        Tabs.ColumnDefinitions.Clear();
+        Favorites.Children.Clear();
     }
 
     private void ClearCaches()
     {
         cacheExpiry.Stop();
+        ClearHiddenLayout();
         icons.Clear();
         Array.Clear(emptySlots);
+        Array.Clear(previousSlots);
     }
 
     private Button MakeSlot(int slot, string key, Dictionary<int, Shortcut> entries, bool favorite)
@@ -356,28 +376,10 @@ public partial class MainWindow : Window
         if (!showItem) candidate.SetResourceReference(BackgroundProperty, "Canvas");
         candidate.Click += (_, _) => { if (item is null) Edit(slot, favorite); else Launch(item); };
         var menu = new ContextMenu();
-        var edit = new MenuItem { Header = item is null ? "新增捷徑" : "編輯捷徑" };
-        edit.Click += (_, _) => Edit(slot, favorite);
-        menu.Items.Add(edit);
-        if (item is not null)
+        menu.Opened += (_, _) =>
         {
-            if (ShortcutTarget.IsFileTarget(item.Target))
-            {
-                var explorer = new MenuItem { Header = "使用檔案總管開啟" };
-                explorer.Click += (_, _) =>
-                {
-                    try { ShortcutTarget.OpenInExplorer(item); }
-                    catch (Exception error) { ShowError("無法在檔案總管開啟這個捷徑。", error); }
-                };
-                menu.Items.Insert(0, explorer);
-            }
-            var remove = new MenuItem { Header = "刪除捷徑" };
-            remove.Click += (_, _) =>
-            {
-                if (Confirm($"要刪除「{item.Name}」嗎？")) SetSlot(slot, favorite, null);
-            };
-            menu.Items.Add(remove);
-        }
+            if (menu.Items.Count == 0) PopulateSlotMenu(menu, slot, favorite, item);
+        };
         candidate.ContextMenu = menu;
         SlotAddress Address() => new(favorite ? null : selected, slot);
         if (showItem) EnableDrag(candidate, () => Address());
@@ -402,6 +404,32 @@ public partial class MainWindow : Window
             e.Handled = true;
         };
         return candidate;
+    }
+
+    private void PopulateSlotMenu(ContextMenu menu, int slot, bool favorite, Shortcut? item)
+    {
+        var edit = new MenuItem { Header = item is null ? "新增捷徑" : "編輯捷徑" };
+        edit.Click += (_, _) => Edit(slot, favorite);
+        menu.Items.Add(edit);
+        if (item is not null)
+        {
+            if (ShortcutTarget.IsFileTarget(item.Target))
+            {
+                var explorer = new MenuItem { Header = "使用檔案總管開啟" };
+                explorer.Click += (_, _) =>
+                {
+                    try { ShortcutTarget.OpenInExplorer(item); }
+                    catch (Exception error) { ShowError($"無法在檔案總管開啟「{item.Target}」。", error); }
+                };
+                menu.Items.Insert(0, explorer);
+            }
+            var remove = new MenuItem { Header = "刪除捷徑" };
+            remove.Click += (_, _) =>
+            {
+                if (Confirm($"要刪除「{item.Name}」嗎？")) SetSlot(slot, favorite, null);
+            };
+            menu.Items.Add(remove);
+        }
     }
 
     private void EnableDrag(Button button, Func<object> payload)
@@ -511,6 +539,13 @@ public partial class MainWindow : Window
         return true;
     }
 
+    private void EnsureIcon(Button button)
+    {
+        if (button.Tag is Shortcut item && button.Content is Grid grid &&
+            grid.Children.OfType<Viewbox>().FirstOrDefault()?.Child is Image { Source: null } image)
+            _ = SetShortcutIcon(image, item);
+    }
+
     private async Task SetShortcutIcon(Image image, Shortcut item)
     {
         try
@@ -535,7 +570,7 @@ public partial class MainWindow : Window
 
     private void SearchChanged(object sender, TextChangedEventArgs e)
     {
-        if (Tabs is null || Tabs.Children.Count == 0) return;
+        if (!IsVisible || WindowState == WindowState.Minimized || Tabs is null || Tabs.Children.Count == 0) return;
         RefreshSlots(Slots, LibraryFile.Slots, library.Pages[selected].Shortcuts, false);
         if (library.Preferences.ShowFavorites)
             RefreshSlots(Favorites, LibraryFile.Favorites, library.Favorites, true);
@@ -556,14 +591,30 @@ public partial class MainWindow : Window
         {
             var slot = keys[index];
             entries.TryGetValue(slot, out var item);
-            if (index < panel.Children.Count && panel.Children[index] is Button current &&
-                Equals(current.Tag, item) && current.IsEnabled == (item is null || Matches(item)))
+            var current = index < panel.Children.Count ? (Button)panel.Children[index] : null;
+            var enabled = item is null || Matches(item);
+            if (current is not null && Equals(current.Tag, item) && current.IsEnabled == enabled)
+            {
+                if (current.IsLoaded && current.IsVisible) EnsureIcon(current);
                 continue;
+            }
             var label = favorite ? "F" + (index + 1) : KeyLabels[index].ToString();
-            var replacement = !favorite && item is null
-                ? emptySlots[index] ??= MakeSlot(slot, label, entries, false)
-                : MakeSlot(slot, label, entries, favorite);
-            if (index < panel.Children.Count) panel.Children.RemoveAt(index);
+            Button replacement;
+            if (!favorite && item is null)
+                replacement = emptySlots[index] ??= MakeSlot(slot, label, entries, false);
+            else if (!favorite && previousSlots[index] is { } previous &&
+                     Equals(previous.Tag, item) && previous.IsEnabled == enabled)
+            {
+                replacement = previous;
+                previousSlots[index] = null;
+                EnsureIcon(replacement);
+            }
+            else replacement = MakeSlot(slot, label, entries, favorite);
+            if (current is not null)
+            {
+                panel.Children.RemoveAt(index);
+                if (!favorite && current.Tag is Shortcut) previousSlots[index] = current;
+            }
             panel.Children.Insert(index, replacement);
         }
     }
@@ -665,7 +716,9 @@ public partial class MainWindow : Window
 
     private void TabOptions(object sender, RoutedEventArgs e)
     {
-        PageMenu(selected, (Button)sender).IsOpen = true;
+        var button = (Button)sender;
+        button.ContextMenu = PageMenu(selected, button);
+        button.ContextMenu.IsOpen = true;
     }
 
     private ContextMenu PageMenu(int index, Button button)
@@ -849,9 +902,20 @@ public partial class MainWindow : Window
         {
             if (!File.Exists(notice)) return;
             lastUpdateFailed = true;
-            Status.Text = $"上次更新未完成：{File.ReadAllText(notice)}";
-            File.Delete(notice);
+            updateNotice = $"上次更新未完成：{File.ReadAllText(notice)}";
+            PresentUpdateNotice();
         }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void PresentUpdateNotice()
+    {
+        if (!IsVisible || WindowState == WindowState.Minimized || updateNotice is null) return;
+        var message = updateNotice;
+        updateNotice = null;
+        MessageBox.Show(this, message, "KeyCase", MessageBoxButton.OK, MessageBoxImage.Warning);
+        try { File.Delete(Path.Combine(Path.GetDirectoryName(path)!, "update-error.txt")); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
@@ -919,7 +983,7 @@ public partial class MainWindow : Window
         if (picker.ShowDialog(this) == true) LoadMenuPath(picker.FileName);
     }
 
-    private void LoadMenuPath(string menuPath)
+    internal void LoadMenuPath(string menuPath)
     {
         try
         {
@@ -954,7 +1018,11 @@ public partial class MainWindow : Window
             if (picker.ShowDialog(this) != true) return;
             target = picker.FileName;
         }
+        SaveMenuPath(target);
+    }
 
+    internal void SaveMenuPath(string target)
+    {
         try
         {
             LibraryFile.SaveMenu(target, library);
@@ -1000,6 +1068,12 @@ public partial class MainWindow : Window
             ? [item]
             : library.Favorites.Values.Concat(library.Pages.SelectMany(page => page.Shortcuts.Values))
                 .Where(shortcut => shortcut.Group == item.Group && shortcut.Target.Length > 0).ToArray();
+        if (items.Length == 0)
+        {
+            MessageBox.Show(this, $"群組「{item.Group}」沒有可啟動的捷徑。請先設定啟動目標。", "KeyCase",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
         List<string> errors = [];
         foreach (var shortcut in items)
         {

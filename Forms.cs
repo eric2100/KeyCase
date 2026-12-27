@@ -141,7 +141,13 @@ internal static class Forms
     {
         var (dialog, panel) = Create(owner, title, 350);
         var input = Field(panel, "分頁名稱", initial, 30);
-        Actions(dialog, panel, () => input.Text.Trim().Length > 0);
+        Actions(dialog, panel, () =>
+        {
+            if (!string.IsNullOrWhiteSpace(input.Text)) return true;
+            MessageBox.Show(dialog, "請輸入分頁名稱。", title, MessageBoxButton.OK, MessageBoxImage.Information);
+            input.Focus();
+            return false;
+        });
         dialog.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
         return dialog.ShowDialog() == true ? input.Text.Trim() : null;
     }

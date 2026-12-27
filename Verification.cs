@@ -12,6 +12,31 @@ internal static partial class Verification
 {
     public static void Run(string screenshot, string? expectedSettings)
     {
+        if (expectedSettings == "rollback")
+        {
+            var folder = Directory.CreateTempSubdirectory("KeyCase-rollback-").FullName;
+            var target = Path.Combine(folder, "KeyCase.Portable.exe");
+            var replacement = Path.Combine(folder, "candidate.tmp");
+            File.WriteAllText(target, "previous");
+            File.WriteAllText(replacement, "candidate");
+            try
+            {
+                Updates.ReplaceAndRestart(replacement, target, () =>
+                {
+                    Check(File.ReadAllText(target) == "candidate", "New executable is in place before restart");
+                    throw new System.ComponentModel.Win32Exception("Simulated launch failure");
+                });
+                throw new InvalidOperationException("Restart failure was ignored");
+            }
+            catch (System.ComponentModel.Win32Exception) { }
+            Check(File.ReadAllText(target) == "previous", "Failed restart restores the previous executable");
+            return;
+        }
+        if (expectedSettings == "ui")
+        {
+            VerifyUi(screenshot);
+            return;
+        }
         if (expectedSettings == "windows-template")
         {
             VerifyWindowsTemplate();
@@ -161,6 +186,8 @@ internal static partial class Verification
             failures.Add("Switching pages reuses an unchanged empty slot and replaces a changed shortcut");
         ((System.Windows.Controls.Button)window.Tabs.Children[0]).RaiseEvent(
             new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        if (window.Slots.Children[0] != match)
+            failures.Add("Returning to a page reuses the previous shortcut control");
 
         var invalidSettings = Path.Combine(directory.FullName, "invalid-hotkey.json");
         LibraryFile.Save(invalidSettings, imported with { Preferences = new Preferences(Hotkey: "invalid") });
@@ -242,13 +269,17 @@ internal static partial class Verification
             Check(!window.HotkeyWarning.IsVisible, "Test hotkey registration");
             SendMessage(handle, 0x0312, 1, 0);
             Check(!window.IsVisible, "Registered hotkey must hide a visible window");
-            Check(window.Slots.Children.Count == 0 && window.Tabs.Children.Count == 0 &&
-                  window.Favorites.Children.Count == 0, "Tray releases shortcut controls");
+            Check(window.Slots.Children.Count == 30 && window.Slots.Children[0] == match && window.Tabs.Children.Count > 0 &&
+                  window.Favorites.Children.Count > 0 && window.Tabs.Children[0] == namedTab &&
+                  window.Favorites.Children[0] == favorite, "Brief hide retains tabs and favorites");
             SendMessage(handle, 0x0312, 1, 0);
             Check(window.IsVisible && window.Slots.Children.Count == 30, "Hotkey restores the keyboard grid");
             Check(window.HasTrayIcon, "KeyCase notification icon");
             window.Close();
             Check(!window.IsVisible && window.HasTrayIcon, "Window close must keep the tray icon");
+            window.ResumeFromSleep();
+            Check(window.Tabs.Children.Count == 0 && window.Favorites.Children.Count == 0 && window.Slots.Children.Count == 0,
+                "Cache expiry releases hidden controls");
             SendMessage(handle, 0x0312, 1, 0);
             Check(window.IsVisible, "Hotkey must restore a window closed to the tray");
             var settingsBefore = LibraryFile.Load(settings);
@@ -275,9 +306,13 @@ internal static partial class Verification
         Check(TabLabel(window.Tabs.Children[5]).Children.Count == 1 &&
               TabLabel(window.Tabs.Children[0]).Children.Count == 2,
             "Unused unnamed pages show their key; named pages show their name");
-        static bool HasExplorerOption(UIElement slot) =>
-            ((System.Windows.Controls.Button)slot).ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>()
-            .Any(item => Equals(item.Header, "使用檔案總管開啟"));
+        static bool HasExplorerOption(UIElement slot)
+        {
+            var button = (System.Windows.Controls.Button)slot;
+            var menu = button.ContextMenu;
+            menu.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.ContextMenu.OpenedEvent));
+            return menu.Items.OfType<System.Windows.Controls.MenuItem>().Any(item => Equals(item.Header, "使用檔案總管開啟"));
+        }
         Check(HasExplorerOption(window.Slots.Children[0]) && HasExplorerOption(window.Slots.Children[3])
             && !HasExplorerOption(window.Slots.Children[10]), "Explorer menu for file and folder targets");
         Check(ShortcutTarget.ResolvePath("notepad.exe", "") is { } program && File.Exists(program),

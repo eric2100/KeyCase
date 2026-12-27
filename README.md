@@ -15,7 +15,7 @@ KeyCase 是重新實作的 Windows 快捷啟動器。它延續 MaxLauncher 的�
 1. 解壓縮後，一般版開啟 `KeyCase.exe`，可攜版開啟 `KeyCase.Portable.exe`。啟動後會顯示系統匣圖示，點圖示或按熱鍵即可開啟主畫面。
 2. 點空格，或把檔案、資料夾拖進格子。在已設定的格子按右鍵可編輯捷徑，或選「使用檔案總管開啟」查看其來源位置。
 3. 按數字鍵 1–0 切換分頁，再按格上的鍵啟動。F1–F10 對應常用列。按 Ctrl + F 搜尋目前分頁和常用列。
-4. 用熱鍵喚出 KeyCase。v0.1.6 起再按一次會隱藏視窗。要更換組合，在「設定」點「錄製熱鍵」。
+4. 用熱鍵喚出 KeyCase，再按一次會隱藏視窗。喚出後可直接按數字切換分頁。要更換組合，在「設定」點「錄製熱鍵」。
 
 捷徑預設顯示 Windows 取得的程式、資料夾或捷徑圖示。匯入資料中的自訂圖示可讀取時，會優先使用。
 
@@ -73,7 +73,23 @@ KeyCase 是重新實作的 Windows 快捷啟動器。它延續 MaxLauncher 的�
 
 版本資訊放在公開的 [KeyCase-Updates](https://github.com/eric2100/KeyCase-Updates) 儲存庫。發行時先上傳 `KeyCase-<版本>-win-x64.exe` 和輕量版 `KeyCase-<版本>-win-x64-shared.exe`，確認可下載後，再更新 `main` 的 `update.json`。這個更新來源只包含發行檔和版本資訊。
 
-## 建置
+## 開發與維護
+
+### 程式入口
+
+| 工作 | 相關檔案 |
+| --- | --- |
+| 啟動、系統匣、單一執行個體 | `App.xaml.cs`、`TrayIcon.cs`、`GlobalHotkey.cs` |
+| 鍵盤格、分頁、搜尋、拖曳 | `MainWindow.xaml`、`MainWindow.xaml.cs`、`MenuArrangement.cs` |
+| 捷徑、設定、關於視窗 | `Forms.cs`、`Product.cs` |
+| 選單格式、舊檔匯入、備份 | `LibraryFile.cs` |
+| 啟動目標、圖示、Windows 範本 | `ShortcutTarget.cs`、`ShortcutIcons.cs`、`WindowsFavorites.cs` |
+| 更新下載、驗證、替換、復原 | `Updates.cs`、`App.xaml.cs` |
+| 測試 | `Verification.cs`、`Verification.Ui.cs`、`tests/UpdateRecovery.ps1` |
+
+介面設計與產品決策見 [DESIGN.md](DESIGN.md) 和 [PRODUCT.md](PRODUCT.md)。`bin`、`obj` 是建置輸出，`artifacts` 可存放歷史發行檔和效能比較樣本。
+
+### 建置
 
 在 Windows 安裝 .NET 11 SDK 後執行：
 
@@ -84,6 +100,53 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:KeyCaseSharedRunt
 ```
 
 發佈可攜版時，將輸出的 `KeyCase.exe` 複製成 `KeyCase.Portable.exe`，與說明和授權檔一併壓縮。
+
+### 本機驗收
+
+在已登入的 Windows 桌面使用 PowerShell 7。測試會建立暫存選單、開啟視窗並暫時註冊熱鍵。先確認 Ctrl + Alt + Shift + F9 可用，測試期間讓測試視窗保持焦點。
+
+```powershell
+$work = [IO.Directory]::CreateTempSubdirectory('KeyCase-test-').FullName
+$exe = (Resolve-Path ./artifacts/win-x64-shared/KeyCase.exe).Path
+foreach ($mode in 'standard','design','tray','hidden-startup','windows-template','rollback','ui') {
+    $output = Join-Path $work $(if ($mode -eq 'ui') { 'ui.txt' } else { "$mode.png" })
+    $p = Start-Process $exe -ArgumentList '--verify',('"' + $output + '"'),$mode -PassThru
+    if (!$p.WaitForExit(30000)) { $p.Kill(); throw "$mode timed out" }
+    if ($p.ExitCode -ne 0 -or (Test-Path "$output.error")) { throw "$mode failed, see $output.error" }
+}
+Get-Content (Join-Path $work 'ui.txt')
+```
+
+- `standard` 驗證舊格式、儲存、圖示和熱鍵。`design` 另存主畫面、設定和縮小視窗的截圖。
+- `tray`、`hidden-startup` 驗證系統匣、喚出、快取釋放與背景更新排程。`windows-template` 確認範本只填空格。
+- `ui` 逐項操作表單與按鈕，輸出純文字紀錄。覆蓋搜尋框有焦點時收起視窗，再喚出後直接按數字切頁的情境。線上檢查需連網，若有更新，請先核對伺服器版本。
+- `rollback` 模擬替換成功後 Windows 無法啟動新版，驗證舊檔復原。已發布的版本可另跑 `--verify <輸出路徑> remote`，核對線上版本、下載檔案大小與雜湊。
+- `portable` 必須使用全新資料夾中的 `KeyCase.Portable.exe`，測試會建立 `Data\shortcuts.json`。請勿對日常使用的可攜版執行。
+
+### 更新與回復
+
+使用兩份不同版本的單檔執行檔，舊版在前。測試會複製檔案到獨立目錄，用實際更新程式測試鎖定、重複啟動、升級、重新啟動、同版重試與拒絕降版。每次都會核對選單和設定檔的 SHA-256。
+
+```powershell
+./tests/UpdateRecovery.ps1 -Previous ./artifacts/v0.1.20-shared/KeyCase.exe -Candidate $exe
+```
+
+替換前保留舊執行檔。若 Windows 拒絕啟動新版，更新程式會還原舊檔並嘗試重開。若新版已啟動後才異常結束，請從系統匣退出或確認程序已結束，再將相同版本類型的舊執行檔放回原位置。保留 `Data`、`shortcuts.json`、`.keycase` 與 `.bak`，依上方的設定檔位置核對。
+
+發布前，在 Explorer 和 WinRust 各測一次原本的熱鍵、數字切頁、程式、文件、資料夾、網址和 F1 傳統印表機清單。先確認兩種發行檔可下載，再更新線上版本資訊。
+
+### 效能量測
+
+以 7 個分頁、28 個分頁捷徑和 10 個常用捷徑的隔離選單預熱一次。每階段跑兩輪，每輪喚出 50 次，再於前兩頁來回切換 50 次。以下是兩輪的範圍。喚出以 WPF 排版完成為準，切頁包含圖示就緒時間。
+
+| 累積變更 | 喚出中位數 | 50 次切頁 | 50 次喚出配置量 |
+| --- | ---: | ---: | ---: |
+| 優化前 | 57.31–66.19 ms | 1,264–1,362 ms | 175.38–175.96 MiB |
+| 首次開啟右鍵選單時才建立項目 | 44.56–48.31 ms | 814–853 ms | 146.88–146.96 MiB |
+| 短暫隱藏時重用分頁和常用列 | 24.52–24.60 ms | 849–975 ms | 76.96 MiB |
+| 重用未變更的鍵盤格和前一個捷徑按鈕 | 5.20–5.67 ms | 452–835 ms | 0.85–0.87 MiB |
+
+隱藏 30 秒後會釋放控制項及圖示快取。配置量是量測期間的累積值，常駐記憶體應另看程序的私有記憶體。若要比較不同版本，請固定選單、執行環境和快取狀態，並分別記錄喚出和切頁時間。
 
 ## 來源與授權
 
